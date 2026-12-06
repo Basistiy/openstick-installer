@@ -11,6 +11,10 @@ REQUIRED_MODULES = ["serial", "usb", "rich", "colorama", "Crypto", "docopt", "re
 if sys.platform == "win32":
     REQUIRED_MODULES.append("libusb")
 
+EDL_REPO_URL = "https://github.com/bkerler/edl.git"
+# Pinned known-good commit (before 2ce7cf2 broke seriallib.py at import time)
+EDL_COMMIT = "1cda1a616748d608667b2d13b73a28d3197ceb45"
+
 
 def _init_windows_libusb():
     """Ensure bundled libusb-1.0 DLL is discoverable by PyUSB/ctypes on Windows."""
@@ -134,6 +138,17 @@ def _get_pip_cmd(pip_bin: Path) -> List[str]:
     return [str(pip_bin)]
 
 
+def _clone_edl_at_commit(edl_dir: Path, repo_url: str, commit: str) -> None:
+    """Shallow-clone a specific commit of bkerler/edl and its submodules."""
+    subprocess.run(["git", "init", str(edl_dir)], check=True)
+    subprocess.run(["git", "-C", str(edl_dir), "fetch", "--depth", "1", repo_url, commit], check=True)
+    subprocess.run(["git", "-C", str(edl_dir), "checkout", "FETCH_HEAD"], check=True)
+    subprocess.run(
+        ["git", "-C", str(edl_dir), "submodule", "update", "--init", "--recursive", "--depth", "1"],
+        check=True,
+    )
+
+
 def ensure_edl_tool(project_root: Path, pip_bin: Path) -> bool:
     """Ensure Qualcomm EDL tool (bkerler/edl) is available (with or without git)."""
     from openstick.edl import find_edl_runner
@@ -141,27 +156,20 @@ def ensure_edl_tool(project_root: Path, pip_bin: Path) -> bool:
         return True
 
     edl_dir = project_root / "edl"
-    zip_url = "https://github.com/bkerler/edl/archive/refs/heads/master.zip"
+    zip_url = f"https://github.com/bkerler/edl/archive/{EDL_COMMIT}.zip"
 
     if not edl_dir.exists():
         if shutil.which("git"):
-            print("\n[*] Setting up Qualcomm EDL tool (bkerler/edl) via git...")
+            print(f"\n[*] Setting up Qualcomm EDL tool (bkerler/edl @ {EDL_COMMIT[:7]}) via git...")
             try:
-                subprocess.run(
-                    [
-                        "git", "clone", "--depth", "1",
-                        "--recurse-submodules",
-                        "https://github.com/bkerler/edl.git",
-                        str(edl_dir),
-                    ],
-                    check=True,
-                )
+                _clone_edl_at_commit(edl_dir, EDL_REPO_URL, EDL_COMMIT)
             except subprocess.CalledProcessError as e:
+                shutil.rmtree(edl_dir, ignore_errors=True)
                 print(f"[!] Git clone failed ({e}). Falling back to direct HTTPS download...")
                 if not download_and_extract_zip(zip_url, edl_dir):
                     return False
         else:
-            print("\n[*] 'git' not detected. Downloading Qualcomm EDL tool directly via HTTPS...")
+            print(f"\n[*] 'git' not detected. Downloading Qualcomm EDL tool (@ {EDL_COMMIT[:7]}) directly via HTTPS...")
             if not download_and_extract_zip(zip_url, edl_dir):
                 return False
 
