@@ -67,9 +67,15 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
       3. ADB mode check ('adb reboot edl' or 'adb reboot bootloader' -> 'fastboot oem reboot-edl')
       4. OpenStick Linux SSH check (reboot to bootloader via SSH -> Fastboot -> EDL)
     """
-    if dry_run or edl.is_edl_connected():
+    if dry_run:
         print("[+] Device is already in Qualcomm 9008 EDL mode.")
         return True
+
+    edl.warn_if_missing_linux_udev_rules()
+
+    if edl.is_edl_connected():
+        print("[+] Device is already in Qualcomm 9008 EDL mode.")
+        return edl.check_edl_usb_permissions()
 
     def attempt_software_reboot() -> bool:
         """Scan all software interfaces and attempt to transition device to EDL mode."""

@@ -109,6 +109,124 @@ def detect_edl_via_lsusb() -> bool:
         return False
 
 
+def has_edl_udev_rules() -> bool:
+    """Return True if any udev rules file on Linux appears to configure 05c6:9008."""
+    if not sys.platform.startswith("linux"):
+        return True
+    udev_dirs = [
+        Path("/etc/udev/rules.d"),
+        Path("/lib/udev/rules.d"),
+        Path("/usr/lib/udev/rules.d"),
+        Path("/run/udev/rules.d"),
+    ]
+    existing_dirs = [d for d in udev_dirs if d.is_dir()]
+    if not existing_dirs:
+        return True
+    for d in existing_dirs:
+        try:
+            for rule_path in d.glob("*.rules"):
+                try:
+                    text = rule_path.read_text(encoding="utf-8", errors="ignore").lower()
+                except OSError:
+                    continue
+                if "05c6" in text and "9008" in text:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def warn_if_missing_linux_udev_rules() -> None:
+    """Warn the user on Linux if no udev rules for Qualcomm EDL (05c6:9008) are detected."""
+    if not sys.platform.startswith("linux"):
+        return
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return
+    if not has_edl_udev_rules():
+        rules_file = Path(__file__).resolve().parent.parent / "edl" / "Drivers" / "51-edl.rules"
+        print("\n[!] Warning: No Linux udev rules for Qualcomm EDL (05c6:9008) were found.", file=sys.stderr)
+        print("    Without udev rules, EDL backup/flashing may fail with permission denied.", file=sys.stderr)
+        if rules_file.exists():
+            print(
+                f"    Fix: sudo cp \"{rules_file}\" /etc/udev/rules.d/ "
+                "&& sudo udevadm control --reload-rules && sudo udevadm trigger\n",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "    Fix: Add a udev rule for 05c6:9008 to /etc/udev/rules.d/51-edl.rules and reload udev.\n",
+                file=sys.stderr,
+            )
+
+
+def print_linux_udev_fix() -> None:
+    """Print clear instructions for fixing Linux udev permissions for Qualcomm EDL (05c6:9008)."""
+    rules_file = Path(__file__).resolve().parent.parent / "edl" / "Drivers" / "51-edl.rules"
+    print("\n" + "=" * 70, file=sys.stderr)
+    print("[!] LINUX USB PERMISSION DENIED (udev rules required)", file=sys.stderr)
+    print("=" * 70, file=sys.stderr)
+    print("Your user account does not have permission to access the Qualcomm 9008", file=sys.stderr)
+    print("EDL USB device (05c6:9008). Without udev rules, 'edl' cannot open the", file=sys.stderr)
+    print("device and will wait indefinitely.", file=sys.stderr)
+    print("\nTo fix this, run the following commands in a terminal:", file=sys.stderr)
+    if rules_file.exists():
+        print(f"  sudo cp \"{rules_file}\" /etc/udev/rules.d/", file=sys.stderr)
+    else:
+        print(
+            "  echo 'SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"05c6\", "
+            "ATTRS{idProduct}==\"9008\", MODE=\"0666\", TAG+=\"uaccess\"' "
+            "| sudo tee /etc/udev/rules.d/51-edl.rules",
+            file=sys.stderr,
+        )
+    print("  sudo udevadm control --reload-rules", file=sys.stderr)
+    print("  sudo udevadm trigger", file=sys.stderr)
+    print("\nThen unplug and re-plug the USB stick (if needed) and retry.", file=sys.stderr)
+    print("=" * 70 + "\n", file=sys.stderr)
+
+
+def check_edl_usb_permissions() -> bool:
+    """
+    Verify on Linux that the current user can access a connected Qualcomm 9008 EDL device.
+    Returns True if access is permitted (or not on Linux / running as root / no device found).
+    Returns False and prints udev fix instructions if a connected 9008 device is inaccessible.
+    """
+    if not sys.platform.startswith("linux"):
+        return True
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return True
+
+    try:
+        import usb.core
+        dev = usb.core.find(idVendor=QUALCOMM_VID, idProduct=QUALCOMM_EDL_PID)
+    except Exception:
+        return True
+
+    if dev is None:
+        return True
+
+    bus = getattr(dev, "bus", None)
+    address = getattr(dev, "address", None)
+    if isinstance(bus, int) and isinstance(address, int):
+        dev_node = Path(f"/dev/bus/usb/{bus:03d}/{address:03d}")
+        if dev_node.exists():
+            if not os.access(dev_node, os.R_OK | os.W_OK):
+                print_linux_udev_fix()
+                return False
+            return True
+
+    # Fallback: probe active configuration via pyusb (same call bkerler/edl makes)
+    try:
+        dev.get_active_configuration()
+    except Exception as e:
+        err_no = getattr(e, "errno", None)
+        err_str = str(e).lower()
+        if err_no == 13 or "permission" in err_str or "access" in err_str:
+            print_linux_udev_fix()
+            return False
+
+    return True
+
+
 def is_edl_connected() -> bool:
     """Cross-platform detection for Qualcomm HS-USB QDLoader 9008 mode."""
     return (
@@ -227,6 +345,9 @@ def run_edl_command(args: List[str], loader: Optional[Path] = None, dry_run: boo
         print(f"[DRY-RUN] Simulating EDL command: edl {' '.join(args)}")
         return True
 
+    if not check_edl_usb_permissions():
+        return False
+
     edl_cmd = find_edl_runner()
     if not edl_cmd:
         print("[-] EDL tool (bkerler/edl) not found.", file=sys.stderr)
@@ -250,6 +371,7 @@ def run_edl_command(args: List[str], loader: Optional[Path] = None, dry_run: boo
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
     edl_dir = Path(__file__).resolve().parent.parent / "edl"
     if edl_dir.exists():
         env["PYTHONPATH"] = str(edl_dir) + os.pathsep + env.get("PYTHONPATH", "")
@@ -304,14 +426,47 @@ def run_edl_command(args: List[str], loader: Optional[Path] = None, dry_run: boo
         return False
 
     _active_edl_processes.append(proc)
+    permission_error_event = threading.Event()
+    is_real_pipe = hasattr(proc.stdout, "readline") and hasattr(proc.stderr, "readline")
+    stdout_lines: List[str] = []
+    stderr_lines: List[str] = []
+    reader_threads: List[threading.Thread] = []
+
+    def _drain_stream(stream, sink: List[str]) -> None:
+        try:
+            for line in iter(stream.readline, ""):
+                sink.append(line)
+                if "Permission denied accessing" in line:
+                    permission_error_event.set()
+                    _terminate_process(proc)
+        except Exception:
+            pass
+
     try:
-        stdout, stderr = proc.communicate(timeout=cmd_timeout)
+        if is_real_pipe:
+            for stream, sink in ((proc.stdout, stdout_lines), (proc.stderr, stderr_lines)):
+                t = threading.Thread(target=_drain_stream, args=(stream, sink), daemon=True)
+                t.start()
+                reader_threads.append(t)
+            proc.wait(timeout=cmd_timeout)
+            for t in reader_threads:
+                t.join(timeout=2)
+            stdout = "".join(stdout_lines)
+            stderr = "".join(stderr_lines)
+        else:
+            stdout, stderr = proc.communicate(timeout=cmd_timeout)
     except subprocess.TimeoutExpired:
         _terminate_process(proc)
-        try:
-            stdout, stderr = proc.communicate()
-        except Exception:
-            stdout, stderr = "", ""
+        if is_real_pipe:
+            for t in reader_threads:
+                t.join(timeout=2)
+            stdout = "".join(stdout_lines)
+            stderr = "".join(stderr_lines)
+        else:
+            try:
+                stdout, stderr = proc.communicate()
+            except Exception:
+                stdout, stderr = "", ""
         _stop_spinner()
         if is_reset_cmd and not is_edl_connected():
             return True
@@ -388,6 +543,11 @@ def run_edl_command(args: List[str], loader: Optional[Path] = None, dry_run: boo
             print("PyUSB cannot find a valid libusb-1.0 DLL backend on your system.", file=sys.stderr)
             print("Please ensure 'libusb' is installed in your Python environment: pip install libusb", file=sys.stderr)
             print("=" * 70 + "\n", file=sys.stderr)
+        elif (
+            "Permission denied accessing" in combined_out
+            or "update udev rules" in combined_out
+        ):
+            print_linux_udev_fix()
         elif (
             "Mode detected: error" in combined_out
             or "Error on sahara handshake" in combined_out

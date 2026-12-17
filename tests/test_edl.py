@@ -24,6 +24,8 @@ from openstick.edl import (
     clean_rootfs_sensitive_data,
     compress_raw_image_to_zip,
     find_debugfs,
+    check_edl_usb_permissions,
+    has_edl_udev_rules,
     DEFAULT_CALIBRATION_PARTITIONS,
     ALL_CALIBRATION_PARTITIONS,
     SSH_HOST_KEY_FILES,
@@ -417,6 +419,89 @@ class TestEdl(unittest.TestCase):
         p = find_debugfs()
         if p is not None:
             self.assertTrue(p.exists())
+
+    def test_check_edl_usb_permissions_linux_denied_dev_node(self):
+        fake_dev = unittest.mock.MagicMock(bus=1, address=5)
+        stderr = io.StringIO()
+        with (
+            patch("openstick.edl.sys.platform", "linux"),
+            patch("openstick.edl.os.geteuid", return_value=1000, create=True),
+            patch("usb.core.find", return_value=fake_dev),
+            patch("openstick.edl.Path.exists", return_value=True),
+            patch("openstick.edl.os.access", return_value=False),
+            patch("sys.stderr", stderr),
+        ):
+            self.assertFalse(check_edl_usb_permissions())
+        self.assertIn("udev rules required", stderr.getvalue())
+        self.assertIn("udevadm control --reload-rules", stderr.getvalue())
+
+    def test_check_edl_usb_permissions_linux_allowed_dev_node(self):
+        fake_dev = unittest.mock.MagicMock(bus=1, address=5)
+        with (
+            patch("openstick.edl.sys.platform", "linux"),
+            patch("openstick.edl.os.geteuid", return_value=1000, create=True),
+            patch("usb.core.find", return_value=fake_dev),
+            patch("openstick.edl.Path.exists", return_value=True),
+            patch("openstick.edl.os.access", return_value=True),
+        ):
+            self.assertTrue(check_edl_usb_permissions())
+
+    def test_check_edl_usb_permissions_linux_errno13_fallback(self):
+        err = Exception("Access denied (insufficient permissions)")
+        err.errno = 13
+        fake_dev = unittest.mock.MagicMock(bus=None, address=None)
+        fake_dev.get_active_configuration.side_effect = err
+        stderr = io.StringIO()
+        with (
+            patch("openstick.edl.sys.platform", "linux"),
+            patch("openstick.edl.os.geteuid", return_value=1000, create=True),
+            patch("usb.core.find", return_value=fake_dev),
+            patch("sys.stderr", stderr),
+        ):
+            self.assertFalse(check_edl_usb_permissions())
+        self.assertIn("udev rules required", stderr.getvalue())
+
+    @patch("openstick.edl.check_edl_usb_permissions", return_value=True)
+    @patch("openstick.edl.subprocess.Popen")
+    @patch("openstick.edl.find_edl_runner", return_value=["edl"])
+    def test_run_edl_command_udev_permission_error_output(self, mock_runner, mock_popen, mock_perm):
+        mock_popen.return_value = FakeProcess(
+            returncode=1,
+            stdout="Permission denied accessing 05c6:9008.\nPotential fix (update udev rules): ...",
+        )
+        stderr = io.StringIO()
+        with patch("sys.stderr", stderr):
+            self.assertFalse(run_edl_command(["rf", "full_emmc.bin"]))
+        self.assertIn("udev rules required", stderr.getvalue())
+
+    @patch("openstick.edl.check_edl_usb_permissions", return_value=False)
+    @patch("openstick.edl.subprocess.Popen")
+    def test_run_edl_command_aborts_before_popen_when_usb_permission_denied(self, mock_popen, mock_perm):
+        self.assertFalse(run_edl_command(["rf", "full_emmc.bin"]))
+        mock_popen.assert_not_called()
+
+    def test_has_edl_udev_rules(self):
+        rules_dir = self.test_dir / "udev_rules"
+        rules_dir.mkdir()
+        (rules_dir / "99-other.rules").write_text('SUBSYSTEM=="usb", ATTRS{idVendor}=="1234"\n')
+        orig_path = Path
+
+        def fake_path(p):
+            if p == "/etc/udev/rules.d":
+                return rules_dir
+            if p in ("/lib/udev/rules.d", "/usr/lib/udev/rules.d", "/run/udev/rules.d"):
+                return self.test_dir / "nonexistent"
+            return orig_path(p)
+
+        with (
+            patch("openstick.edl.sys.platform", "linux"),
+            patch("openstick.edl.Path", side_effect=fake_path),
+        ):
+            self.assertFalse(has_edl_udev_rules())
+            (rules_dir / "51-edl.rules").write_text(
+                'SUBSYSTEMS=="usb", ATTRS{idVendor}=="05c6", ATTRS{idProduct}=="9008", MODE="0666"\n'
+            )
+            self.assertTrue(has_edl_udev_rules())
 
 
 if __name__ == "__main__":
