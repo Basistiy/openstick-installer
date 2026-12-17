@@ -99,8 +99,20 @@ class TestMain(unittest.TestCase):
         self.assertIn("INSTALLING OPENSTICK LINUX (DEBIAN) FOR HM-MIFIB", output)
         self.assertIn("HM-MIFIB Battery & LCD Utilities:", output)
 
+    @patch("sys.argv", ["main.py", "--board", "jz08v51", "--dry-run"])
+    @patch("builtins.input", side_effect=["y", "1"])
+    def test_main_jz08v51_board_flow_dry_run(self, mock_input):
+        captured = io.StringIO()
+        with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
+            main()
+        output = captured.getvalue()
+        self.assertIn("JZ08V51 (4G LTE Mobile Wi-Fi Router)", output)
+        self.assertIn("BACKUP VERIFICATION SUMMARY", output)
+        self.assertIn("INSTALLING OPENSTICK LINUX (DEBIAN) FOR JZ08V51", output)
+        self.assertIn("JZ08V51 Battery & LCD Utilities:", output)
+
     @patch("sys.argv", ["main.py", "--dry-run"])
-    @patch("builtins.input", side_effect=["4", "y", "1", "/mock/custom_image.bin"])
+    @patch("builtins.input", side_effect=["5", "y", "1", "/mock/custom_image.bin"])
     def test_main_custom_board_interactive_flow_dry_run(self, mock_input):
         captured = io.StringIO()
         with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
@@ -155,6 +167,31 @@ class TestMain(unittest.TestCase):
         output = captured.getvalue()
         self.assertIn("CREATING SANITIZED RELEASE IMAGE FOR HM-MIFIB", output)
         self.assertIn("openstick-hmmifib-linux.zip", output)
+        self.assertIn("RELEASE IMAGE GENERATION COMPLETED SUCCESSFULLY", output)
+
+    @patch("sys.argv", ["main.py", "--board", "jz08v51", "--create-release", "--dry-run"])
+    def test_main_jz08v51_create_release_dry_run(self):
+        captured = io.StringIO()
+        with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
+            with self.assertRaises(SystemExit) as cm:
+                main()
+        self.assertEqual(cm.exception.code, 0)
+        output = captured.getvalue()
+        self.assertIn("CREATING SANITIZED RELEASE IMAGE FOR JZ08V51", output)
+        self.assertIn("openstick-jz08v51-linux.zip", output)
+        self.assertIn("RELEASE IMAGE GENERATION COMPLETED SUCCESSFULLY", output)
+
+    @patch("sys.argv", ["main.py", "--dry-run"])
+    @patch("builtins.input", side_effect=["6", "4"])
+    def test_main_interactive_create_release_from_main_menu_dry_run(self, mock_input):
+        captured = io.StringIO()
+        with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
+            with self.assertRaises(SystemExit) as cm:
+                main()
+        self.assertEqual(cm.exception.code, 0)
+        output = captured.getvalue()
+        self.assertIn("CREATING SANITIZED RELEASE IMAGE FOR JZ08V51", output)
+        self.assertIn("openstick-jz08v51-linux.zip", output)
         self.assertIn("RELEASE IMAGE GENERATION COMPLETED SUCCESSFULLY", output)
 
     @patch("openstick.edl.is_edl_connected", return_value=False)

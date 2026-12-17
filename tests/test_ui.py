@@ -52,10 +52,28 @@ class TestUI(unittest.TestCase):
         self.assertEqual(dev.id, "hmmifib")
 
     @patch("builtins.input", return_value="4")
+    def test_show_board_menu_select_jz08v51(self, _):
+        dev = show_board_menu()
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.id, "jz08v51")
+
+    @patch("builtins.input", return_value="jz08")
+    def test_show_board_menu_select_jz08v51_by_alias(self, _):
+        dev = show_board_menu()
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.id, "jz08v51")
+
+    @patch("builtins.input", return_value="5")
     def test_show_board_menu_select_custom(self, _):
         dev = show_board_menu()
         self.assertIsNotNone(dev)
         self.assertEqual(dev.id, "custom")
+
+    @patch("builtins.input", return_value="6")
+    def test_show_board_menu_select_create_release(self, _):
+        dev = show_board_menu()
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.id, "__create_release__")
 
     @patch("builtins.input", return_value="custom")
     def test_show_board_menu_select_custom_by_name(self, _):
@@ -70,7 +88,7 @@ class TestUI(unittest.TestCase):
         output = captured.getvalue()
         self.assertIn("https://github.com/Basistiy/openstick-installer/issues", output)
         self.assertIn("BOARD SUPPORT REQUEST", output)
-        self.assertIn("UZ801, HMUF02 and HMMIFIB", output)
+        self.assertIn("UZ801, HMUF02, HMMIFIB and JZ08V51", output)
 
     def test_format_size(self):
         self.assertEqual(format_size(500), "500 B")
@@ -97,11 +115,6 @@ class TestUI(unittest.TestCase):
         self.assertEqual(show_action_menu(dev), "stock")
 
     @patch("builtins.input", return_value="3")
-    def test_show_action_menu_release(self, _):
-        dev = get_device_by_id("uz801")
-        self.assertEqual(show_action_menu(dev), "release")
-
-    @patch("builtins.input", return_value="4")
     def test_show_action_menu_exit(self, _):
         dev = get_device_by_id("uz801")
         self.assertEqual(show_action_menu(dev), "exit")
@@ -166,6 +179,15 @@ class TestUI(unittest.TestCase):
             show_post_install_info("linux", detected_ip="192.168.5.1", detected_imei="868837087737157", device_id="hmmifib")
         output = captured.getvalue()
         self.assertIn("HM-MIFIB Battery & LCD Utilities:", output)
+        self.assertIn("battery", output)
+        self.assertIn("lcd-show", output)
+
+    def test_show_post_install_info_jz08v51_shows_lcd_and_battery_tools(self):
+        captured = io.StringIO()
+        with patch("sys.stdout", captured):
+            show_post_install_info("linux", detected_ip="192.168.5.1", detected_imei="864894073764061", device_id="jz08v51")
+        output = captured.getvalue()
+        self.assertIn("JZ08V51 Battery & LCD Utilities:", output)
         self.assertIn("battery", output)
         self.assertIn("lcd-show", output)
 

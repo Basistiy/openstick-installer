@@ -748,7 +748,7 @@ def main():
                 print(f"[-] Unknown board: '{args.board}'. Currently supporting: {supported_quoted}, or 'custom'.", file=sys.stderr)
                 sys.exit(1)
         else:
-            dev = show_board_menu()
+            dev = show_board_menu(include_release=False)
             if dev is None:
                 sys.exit(0)
         success = handle_create_release_image(dev, dry_run=args.dry_run)
@@ -778,6 +778,13 @@ def main():
         device = show_board_menu()
         if device is None:
             sys.exit(0)
+        if device.id == "__create_release__":
+            print("\n[*] Select the target board label for the release image:")
+            target = show_board_menu(include_release=False)
+            if target is None:
+                sys.exit(0)
+            success = handle_create_release_image(target, dry_run=args.dry_run)
+            sys.exit(0 if success else 1)
 
     show_device_info(device)
 
@@ -810,7 +817,7 @@ def main():
                     print("[-] That backup does not contain complete calibration data. Aborting.", file=sys.stderr)
                     sys.exit(1)
 
-    # Step 3: Action Selection (Install Linux vs. Restore Stock Backup vs. Create Release vs. Exit)
+    # Step 3: Action Selection (Install Linux vs. Restore Stock Backup vs. Exit)
     action = show_action_menu(device)
     if action == "linux":
         handle_linux_install(
@@ -821,8 +828,6 @@ def main():
         )
     elif action == "stock":
         handle_stock_recovery(device, dry_run=args.dry_run)
-    elif action == "release":
-        handle_create_release_image(device, dry_run=args.dry_run)
     else:
         print("\n[+] Exiting installer. Your backups and calibration files are saved.")
         sys.exit(0)

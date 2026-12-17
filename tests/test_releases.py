@@ -30,6 +30,7 @@ class TestReleases(unittest.TestCase):
                 {"name": "openstick-uz801-linux.zip", "browser_download_url": "https://..."},
                 {"name": "openstick-hmuf02-linux.zip", "browser_download_url": "https://..."},
                 {"name": "openstick-hmmifib-linux.zip", "browser_download_url": "https://..."},
+                {"name": "openstick-jz08v51-linux.zip", "browser_download_url": "https://..."},
                 {"name": "openstick-uz801-stock-recovery.zip", "browser_download_url": "https://..."},
             ]
         }
@@ -52,6 +53,10 @@ class TestReleases(unittest.TestCase):
         )
         self.assertIsNotNone(mifib_alias_asset)
         self.assertEqual(mifib_alias_asset["name"], "openstick-hm-mifib-linux.zip")
+
+        jz_asset = find_matching_asset(release, "jz08v51", mode="linux")
+        self.assertIsNotNone(jz_asset)
+        self.assertEqual(jz_asset["name"], "openstick-jz08v51-linux.zip")
 
     def test_find_matching_asset_does_not_cross_match_other_board_or_installer(self):
         release = {

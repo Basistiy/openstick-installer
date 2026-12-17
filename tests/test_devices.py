@@ -10,7 +10,8 @@ class TestDevices(unittest.TestCase):
         self.assertIn("uz801", devices)
         self.assertIn("hmuf02", devices)
         self.assertIn("hmmifib", devices)
-        self.assertEqual(len(devices), 3)
+        self.assertIn("jz08v51", devices)
+        self.assertEqual(len(devices), 4)
 
     def test_get_uz801_by_id(self):
         dev = get_device_by_id("uz801")
@@ -48,6 +49,19 @@ class TestDevices(unittest.TestCase):
             self.assertIsNotNone(resolved)
             self.assertEqual(resolved.id, "hmmifib")
 
+    def test_get_jz08v51_by_id_and_aliases(self):
+        dev = get_device_by_id("jz08v51")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.id, "jz08v51")
+        self.assertEqual(dev.recommended_loader, "prog_emmc_firehose_8916.mbn")
+        for part in ("modemst1", "modemst2", "fsg", "fsc", "persist", "sec"):
+            self.assertIn(part, dev.critical_partitions)
+
+        for alias in ("JZ08V51", "jz08", "JZ08", "jz08-v51", "jz08_v51"):
+            resolved = get_device_by_id(alias)
+            self.assertIsNotNone(resolved)
+            self.assertEqual(resolved.id, "jz08v51")
+
     def test_case_insensitivity(self):
         dev_upper = get_device_by_id("UZ801")
         self.assertIsNotNone(dev_upper)
@@ -76,7 +90,11 @@ class TestDevices(unittest.TestCase):
 
         dev4 = get_device_by_index(4)
         self.assertIsNotNone(dev4)
-        self.assertEqual(dev4.id, "custom")
+        self.assertEqual(dev4.id, "jz08v51")
+
+        dev5 = get_device_by_index(5)
+        self.assertIsNotNone(dev5)
+        self.assertEqual(dev5.id, "custom")
 
         self.assertIsNone(get_device_by_index(0))
         self.assertIsNone(get_device_by_index(99))

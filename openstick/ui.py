@@ -56,24 +56,36 @@ def print_banner():
     print_disclaimer()
 
 
-def show_board_menu() -> DeviceModel:
+CREATE_RELEASE_SENTINEL = DeviceModel(
+    id="__create_release__",
+    name="Create Sanitized Release Image",
+    description="Dump and sanitize raw eMMC image from a connected stick.",
+)
+
+
+def show_board_menu(include_release: bool = True) -> DeviceModel:
     """
-    Display initial board selection menu for all supported devices plus 'Custom image'.
-    Returns selected DeviceModel.
+    Display initial board selection menu for all supported devices plus 'Custom image'
+    and (optionally) 'Create Sanitized Release Image'.
+    Returns selected DeviceModel (or CREATE_RELEASE_SENTINEL).
     """
     devices = list(get_supported_devices().values())
     custom_idx = len(devices) + 1
+    release_idx = custom_idx + 1 if include_release else None
+    max_idx = release_idx if release_idx is not None else custom_idx
 
     print("\n[+] Step 1: Select your target board")
     print("-" * 55)
     for idx, dev in enumerate(devices, start=1):
         print(f"  [{idx}] {dev.name} - Qualcomm MSM8916")
     print(f"  [{custom_idx}] Custom image")
+    if include_release:
+        print(f"  [{release_idx}] Create Sanitized Release Image (Dump from Stick & Clean)")
     print("-" * 55)
 
     while True:
         try:
-            choice = input(f"Please select board [1-{custom_idx}] or 'q' to quit: ").strip().lower()
+            choice = input(f"Please select board [1-{max_idx}] or 'q' to quit: ").strip().lower()
             if choice in ("q", "quit", "exit"):
                 print("Exiting.")
                 sys.exit(0)
@@ -82,9 +94,13 @@ def show_board_menu() -> DeviceModel:
                 num = int(choice)
                 if num == custom_idx:
                     return CUSTOM_DEVICE
+                if release_idx is not None and num == release_idx:
+                    return CREATE_RELEASE_SENTINEL
                 dev = get_device_by_index(num)
                 if dev is not None:
                     return dev
+            elif include_release and choice in ("release", "create-release", "create_release", "dump"):
+                return CREATE_RELEASE_SENTINEL
             elif choice in ("custom", "custom-image", "custom_image", "other"):
                 return CUSTOM_DEVICE
             else:
@@ -93,7 +109,13 @@ def show_board_menu() -> DeviceModel:
                     return dev
 
             board_hints = ", ".join(f"{i} for {d.id.upper()}" for i, d in enumerate(devices, start=1))
-            print(f"[-] Invalid selection. Enter {board_hints}, or {custom_idx} for Custom image.")
+            if include_release:
+                print(
+                    f"[-] Invalid selection. Enter {board_hints}, {custom_idx} for Custom image, "
+                    f"or {release_idx} to Create Release Image."
+                )
+            else:
+                print(f"[-] Invalid selection. Enter {board_hints}, or {custom_idx} for Custom image.")
         except (KeyboardInterrupt, EOFError):
             print("\nAborted.")
             sys.exit(1)
@@ -242,28 +264,19 @@ def show_action_menu(device: DeviceModel) -> str:
         print("      injects your unique calibration partitions, and flashes via EDL.")
     print("  [2] Restore Stock Backup")
     print(f"      Flashes your original raw eMMC backup from backups/ to restore Android.")
-    print("  [3] Create Sanitized Release Image (Dump from Stick & Clean)")
-    if device.id == "custom":
-        print("      Dumps raw eMMC from device, extracts calibration to calibration/,")
-        print("      cleans sensitive data, and packages dist/openstick-custom-linux.zip.")
-    else:
-        print(f"      Dumps raw eMMC from device, extracts calibration to calibration/,")
-        print(f"      cleans sensitive data, and packages dist/openstick-{device.id}-linux.zip.")
-    print("  [4] Exit")
+    print("  [3] Exit")
     print("-" * 65)
 
     while True:
         try:
-            choice = input("Please select action [1-4] or 'q' to quit: ").strip().lower()
+            choice = input("Please select action [1-3] or 'q' to quit: ").strip().lower()
             if choice in ("1", "debian", "linux", "install"):
                 return "linux"
             elif choice in ("2", "stock", "restore"):
                 return "stock"
-            elif choice in ("3", "dump", "release", "image", "clean"):
-                return "release"
-            elif choice in ("4", "3_legacy", "q", "quit", "exit"):
+            elif choice in ("3", "q", "quit", "exit"):
                 return "exit"
-            print("[-] Invalid selection. Enter 1, 2, 3, or 4.")
+            print("[-] Invalid selection. Enter 1, 2, or 3.")
         except (KeyboardInterrupt, EOFError):
             print("\nAborted.")
             sys.exit(1)
@@ -371,8 +384,9 @@ def show_post_install_info(
             print("\n  3. Test Hardware LEDs:")
             print("     - Command:  led-test (or 'led-test --help' for options)")
 
-        if device_id and device_id.lower() in ("hmmifib", "hm-mifib", "mifib", "mf800"):
-            print("\n  4. HM-MIFIB Battery & LCD Utilities:")
+        if device_id and device_id.lower() in ("hmmifib", "hm-mifib", "mifib", "mf800", "jz08v51", "jz08", "jz08-v51", "jz08_v51"):
+            label = "JZ08V51" if device_id.lower() in ("jz08v51", "jz08", "jz08-v51", "jz08_v51") else "HM-MIFIB"
+            print(f"\n  4. {label} Battery & LCD Utilities:")
             print("     - Battery:  battery (capacity %, voltage & charging status)")
             print("     - LCD Mode: lcd-show <status|glosos|wave|on|off> (or lcd_ctl)")
             print("     - Cellular: lte (SIM status, signal strength & IP)")

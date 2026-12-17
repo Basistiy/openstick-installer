@@ -9,6 +9,7 @@ Cross-platform, minimal-action installation and flashing tool for the OpenStick 
 - **UZ801** (`UZ801` / `UZ801-V3`) — Qualcomm MSM8916 4G LTE USB Modem Dongle
 - **HMUF02** (`HMUF02` / `HMUF02-V05` / `zbx002` / `UF05`) — Qualcomm MSM8916 4G LTE Wi-Fi USB Modem Dongle
 - **HM-MIFIB** (`HM-MIFIB` / `MF800`) — Qualcomm MSM8916 4G LTE Mobile Wi-Fi Router with Battery & 128×128 LCD
+- **JZ08V51** (`JZ08V51` / `JZ08`) — Qualcomm MSM8916 4G LTE Mobile Wi-Fi Router with Battery & 128×128 ST7735S LCD
 
 ### Device Identification: UZ801 vs. HMUF02-V05 (`zbx002`)
 
@@ -86,16 +87,17 @@ Launch the installer using `run.bat` (Windows), `run.command` (macOS), or `./run
 
 ```mermaid
 flowchart TD
-    A["Launch run.command / run.bat / run.sh"] --> B["Select Board:\n[1] UZ801  |  [2] HMUF02  |  [3] HM-MIFIB  |  [4] Custom image"]
-    B -->|"[1-3] Supported Boards\nor [4] Custom image"| D["Automatic Transition to EDL Mode\n(via fastboot oem reboot-edl, adb, or SSH)"]
+    A["Launch run.command / run.bat / run.sh"] --> B["Select Board:\n[1] UZ801  |  [2] HMUF02  |  [3] HM-MIFIB  |  [4] JZ08V51  |  [5] Custom image  |  [6] Create Release Image"]
+    B -->|"[1-4] Supported Boards\nor [5] Custom image"| D["Automatic Transition to EDL Mode\n(via fastboot oem reboot-edl, adb, or SSH)"]
+    B -->|"[6] Create Release Image"| R["Select target board [1-5]\nDump eMMC, strip calibration, & package dist/openstick-<board>-linux.zip"]
     D --> E{"Backup Original Partitions?"}
     E -->|"Yes (Recommended)"| F["Full dump -> backups/<board>_<ts>_<imei>/full_emmc.bin\n+ Slices calibration sidecars -> calibration/*.bin"]
     E -->|"Skip"| G["Use existing calibration/*.bin"]
-    F --> H["Propose Next Action:\n[1] Install Linux (Debian) [Recommended]\n[2] Restore Stock Backup\n[3] Create Sanitized Release Image\n[4] Exit"]
+    F --> H["Propose Next Action:\n[1] Install Linux (Debian) [Recommended]\n[2] Restore Stock Backup\n[3] Exit"]
     G --> H
     H -->|"[1] Install Linux"| I{"Board Type?"}
-    I -->|"[1-3] Official Boards"| J["Download image from GitHub Releases"]
-    I -->|"[4] Custom image"| K["Prompt user for custom image path\n(.bin, .img, or .zip)"]
+    I -->|"[1-4] Official Boards"| J["Download image from GitHub Releases"]
+    I -->|"[5] Custom image"| K["Prompt user for custom image path\n(.bin, .img, or .zip)"]
     J --> L["Inject calibration/*.bin into raw image in-place\nFlash with 'edl wf' & reboot ('edl reset')"]
     K --> L
     L --> M["Stick boots into Debian Linux!\nAuto-detects IP: ssh user@192.168.5.1 (Password: 1)"]

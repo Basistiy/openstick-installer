@@ -74,6 +74,24 @@ DEVICES: Dict[str, DeviceModel] = {
             "Critical calibration partitions: modemst1, modemst2, fsg, fsc, persist, sec (contain unique IMEI and RF calibration).",
         ],
     ),
+    "jz08v51": DeviceModel(
+        id="jz08v51",
+        name="JZ08V51 (4G LTE Mobile Wi-Fi Router)",
+        description="Qualcomm MSM8916 4G LTE portable Wi-Fi router with battery and 128x128 ST7735S SPI LCD (jz08V51).",
+        ram="512MB LPDDR3",
+        storage="4GB eMMC",
+        default_gateway="192.168.100.1",
+        adb_enable_url="http://192.168.100.1",
+        recommended_loader="prog_emmc_firehose_8916.mbn",
+        critical_partitions=["modemst1", "modemst2", "fsg", "fsc", "persist", "sec"],
+        notes=[
+            "LCD SPI GPIOs: MOSI=12, CS=14, SCLK=15, DC=116, RESET=118 (ST7735S 128x128).",
+            "Stock ADB: Plug into USB and check 'adb devices' (or enable USB debugging via the stock Web UI at http://192.168.100.1).",
+            "Fastboot reboot command: fastboot oem reboot-edl transitions directly to EDL mode.",
+            "If soft-reboot to EDL fails: Remove battery, hold reset/recovery button (or short EDL pads) while plugging into USB.",
+            "Critical calibration partitions: modemst1, modemst2, fsg, fsc, persist, sec (contain unique IMEI and RF calibration).",
+        ],
+    ),
 }
 
 CUSTOM_DEVICE = DeviceModel(
@@ -106,6 +124,9 @@ DEVICE_ALIASES: Dict[str, str] = {
     "hm-mifib": "hmmifib",
     "mifib": "hmmifib",
     "mf800": "hmmifib",
+    "jz08": "jz08v51",
+    "jz08-v51": "jz08v51",
+    "jz08_v51": "jz08v51",
     "custom-image": "custom",
     "custom_image": "custom",
     "other": "custom",

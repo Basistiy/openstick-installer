@@ -59,9 +59,9 @@ def find_matching_asset(release: Dict, device_id: str, mode: str = "linux") -> O
     """
     Find matching asset file in the release for the selected device model.
     Looks for assets like:
-      - openstick-uz801-linux.zip / openstick-hmuf02-linux.zip / openstick-hmmifib-linux.zip
-      - openstick-uz801-debian.zip / openstick-hmuf02-debian.zip / openstick-hmmifib-debian.zip
-      - uz801-linux.zip / hmuf02-linux.zip / hmmifib-linux.zip
+      - openstick-uz801-linux.zip / openstick-hmuf02-linux.zip / openstick-hmmifib-linux.zip / openstick-jz08v51-linux.zip
+      - openstick-uz801-debian.zip / openstick-hmuf02-debian.zip / openstick-hmmifib-debian.zip / openstick-jz08v51-debian.zip
+      - uz801-linux.zip / hmuf02-linux.zip / hmmifib-linux.zip / jz08v51-linux.zip
     Never falls back to openstick-installer.zip or an asset for a different board.
     """
     device_id = device_id.lower().strip()
