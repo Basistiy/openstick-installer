@@ -5,10 +5,12 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from openstick.edl import (
     is_edl_connected,
+    detect_edl_via_windows_pnp,
+    detect_edl_via_lsusb,
     wait_for_edl,
     run_edl_command,
     parse_gpt_from_raw_image,
@@ -52,6 +54,44 @@ class TestEdl(unittest.TestCase):
     @patch("openstick.edl.detect_edl_via_pyusb", return_value=True)
     def test_is_edl_connected_pyusb_true(self, mock_pyusb):
         self.assertTrue(is_edl_connected())
+
+    def test_detect_edl_via_windows_pnp_skips_non_windows(self):
+        with patch("openstick.edl.sys.platform", "linux"):
+            self.assertFalse(detect_edl_via_windows_pnp())
+
+    @patch("openstick.edl.subprocess.run")
+    def test_detect_edl_via_windows_pnp_finds_winusb_device(self, mock_run):
+        # Hungarian (CP852) pnputil output contains 0x81, which is not valid UTF-8.
+        localized = "Eszköz neve (külső): QHSUSB__BULK\r\nUSB\\VID_05C6&PID_9008\\6&1a2b3c\r\n".encode("cp852")
+        self.assertIn(b"\x81", localized)
+        mock_run.return_value = MagicMock(stdout=localized, stderr=b"", returncode=0)
+        with patch("openstick.edl.sys.platform", "win32"):
+            self.assertTrue(detect_edl_via_windows_pnp())
+        args, kwargs = mock_run.call_args
+        self.assertEqual(args[0], ["pnputil", "/enum-devices", "/connected"])
+        self.assertTrue(kwargs.get("capture_output"))
+
+    @patch("openstick.edl.subprocess.run")
+    def test_detect_edl_via_windows_pnp_false_without_device(self, mock_run):
+        mock_run.return_value = MagicMock(stdout=b"USB\\VID_1234&PID_5678\\x\r\n", stderr=b"", returncode=0)
+        with patch("openstick.edl.sys.platform", "win32"):
+            self.assertFalse(detect_edl_via_windows_pnp())
+
+    @patch("openstick.edl.detect_edl_via_pyusb", return_value=False)
+    @patch("openstick.edl.detect_edl_via_serial", return_value=False)
+    @patch("openstick.edl.detect_edl_via_system_profiler", return_value=False)
+    @patch("openstick.edl.detect_edl_via_lsusb", return_value=False)
+    @patch("openstick.edl.detect_edl_via_windows_pnp", return_value=True)
+    def test_is_edl_connected_windows_pnp_true(self, *mocks):
+        self.assertTrue(is_edl_connected())
+
+    @patch("openstick.edl.shutil.which", return_value="/usr/bin/lsusb")
+    @patch("openstick.edl.subprocess.run")
+    def test_detect_edl_via_lsusb_decodes_with_replacement(self, mock_run, _):
+        mock_run.return_value = MagicMock(stdout="Bus 001 Device 002: ID 05c6:9008 Qualcomm, Inc.\n", returncode=0)
+        self.assertTrue(detect_edl_via_lsusb())
+        _, kwargs = mock_run.call_args
+        self.assertEqual(kwargs.get("errors"), "replace")
 
     def test_wait_for_edl_dry_run(self):
         self.assertTrue(wait_for_edl(timeout=2, dry_run=True))
