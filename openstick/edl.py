@@ -76,6 +76,25 @@ def detect_edl_via_serial() -> bool:
     return False
 
 
+def detect_edl_via_windows_pnp() -> bool:
+    """Detect Qualcomm 9008 device on Windows via pnputil (WinUSB or COM)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        res = subprocess.run(
+            ["pnputil", "/enum-devices", "/connected"],
+            capture_output=True,
+            timeout=5,
+        )
+        output = res.stdout or b""
+        if isinstance(output, bytes):
+            output = output.upper()
+            return b"VID_05C6&PID_9008" in output
+        return "VID_05C6&PID_9008" in output.upper()
+    except Exception:
+        return False
+
+
 def detect_edl_via_system_profiler() -> bool:
     """Detect Qualcomm 9008 device on macOS using system_profiler."""
     if sys.platform != "darwin":
@@ -85,6 +104,7 @@ def detect_edl_via_system_profiler() -> bool:
             ["system_profiler", "SPUSBDataType"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
         output = res.stdout.lower()
@@ -102,7 +122,7 @@ def detect_edl_via_lsusb() -> bool:
     if not shutil.which("lsusb"):
         return False
     try:
-        res = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
+        res = subprocess.run(["lsusb"], capture_output=True, text=True, errors="replace", timeout=5)
         output = res.stdout.lower()
         return "05c6:9008" in output or ("9008" in output and "qualcomm" in output)
     except Exception:
@@ -232,6 +252,7 @@ def is_edl_connected() -> bool:
     return (
         detect_edl_via_pyusb()
         or detect_edl_via_serial()
+        or detect_edl_via_windows_pnp()
         or detect_edl_via_system_profiler()
         or detect_edl_via_lsusb()
     )
@@ -278,6 +299,7 @@ def find_edl_runner() -> Optional[List[str]]:
             [sys.executable, "-m", "edl", "--help"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=3,
         )
         if res.returncode == 0 or "Qualcomm" in res.stdout or "Qualcomm" in res.stderr:
