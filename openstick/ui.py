@@ -200,10 +200,27 @@ def show_adb_guidance(device: DeviceModel):
     print("    3. Plug stick into USB - installer will reboot it automatically.")
     print("  - If stick is running Linux (Debian):")
     print("    1. SSH to the stick:  ssh user@192.168.5.1  (Password: 1)")
-    print("    2. Run command:       sudo systemctl reboot bootloader")
+    print("    2. Run command:       sudo systemctl reboot --reboot-argument=bootloader")
     print("    3. The installer will catch it in Fastboot and reboot into EDL mode.")
     print("  - If stick is in Fastboot mode:")
     print("    Run command:         fastboot oem reboot-edl")
+    print("!" * 65 + "\n")
+
+
+def show_shared_identity_warning():
+    """The UFI003 image comes with fixed SSH host keys and machine-id. Say how to renew them."""
+    print("!" * 65)
+    print(" [!] CHANGE THIS STICK'S SSH KEYS AND MACHINE ID")
+    print("     The UFI003 image is a public download, so every stick flashed")
+    print("     with it has the same SSH private keys and machine id.")
+    print("     Log in (ssh user@192.168.5.1, password 1) and run:")
+    print()
+    print("sudo sh -c 'rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id &&")
+    print("  ssh-keygen -A && systemd-machine-id-setup &&")
+    print("  cp /etc/machine-id /var/lib/dbus/machine-id && reboot'")
+    print()
+    print("     Then on this computer:  ssh-keygen -R 192.168.5.1")
+    print("     Also change the password on the stick:  passwd")
     print("!" * 65 + "\n")
 
 

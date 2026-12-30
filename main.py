@@ -35,6 +35,7 @@ from openstick.ui import (
     show_backup_summary,
     show_action_menu,
     show_post_install_info,
+    show_shared_identity_warning,
     format_size,
 )
 from openstick import adb
@@ -88,9 +89,15 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
 
         # 2. Fastboot mode check
         fb_devices = fastboot.get_fastboot_devices()
+        if len(fb_devices) > 1:
+            print("[-] More than one device is in Fastboot mode. Unplug the others, then scan again.")
+            return False
         if fb_devices:
             fb_dev = fb_devices[0]
             print(f"[+] Found Fastboot device: {fb_dev.serial}")
+            if sys.stdin.isatty() and not input("Is this the stick, and not a phone? [y/N]: ").strip().lower().startswith("y"):
+                print("[-] Unplug the other device, then scan again.")
+                return False
             print("[*] Transitioning device to Qualcomm EDL mode (9008) via 'fastboot oem reboot-edl'...")
             if fastboot.reboot_to_edl(fb_dev.serial, dry_run=dry_run):
                 if edl.wait_for_edl(timeout=30, dry_run=dry_run):
@@ -100,18 +107,21 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
                 print("[-] Failed to issue reboot command via Fastboot.")
         elif fastboot.is_fastboot_usb_connected():
             print("\n" + "=" * 70, file=sys.stderr)
-            print("[!] FASTBOOT USB DEVICE DETECTED (05C6:9091), BUT DRIVER NOT BOUND", file=sys.stderr)
+            print("[!] FASTBOOT USB DEVICE DETECTED (05C6:9091 or 18D1:D00D), BUT DRIVER NOT BOUND", file=sys.stderr)
             print("=" * 70, file=sys.stderr)
-            print("The device is in bootloader/fastboot mode (USB 05C6:9091), but 'fastboot devices'", file=sys.stderr)
+            print("The device is in bootloader/fastboot mode, but 'fastboot devices'", file=sys.stderr)
             print("cannot see it because the host OS (e.g. Windows) has no driver bound to this interface.", file=sys.stderr)
             print("\nRecommended remedies:", file=sys.stderr)
             print("  1. Hardware Reset Button: Unplug the stick, hold down the physical reset button", file=sys.stderr)
             print("     while plugging it into USB to land in Qualcomm 9008 EDL mode directly.", file=sys.stderr)
-            print("  2. Or use Zadig (https://zadig.akeo.ie) to install 'WinUSB' on device 05C6:9091.", file=sys.stderr)
+            print("  2. Or use Zadig (https://zadig.akeo.ie) to install 'WinUSB' on that device.", file=sys.stderr)
             print("=" * 70 + "\n", file=sys.stderr)
 
         # 3. ADB mode check
-        adb_devices = [d for d in adb.get_adb_devices() if d.is_ready]
+        adb_devices = adb.get_stick_candidates()
+        if len(adb_devices) > 1:
+            print("[-] More than one Android device could be the stick. Unplug the others, then scan again.")
+            return False
         if adb_devices:
             adb_dev = adb_devices[0]
             print(f"[+] Found ADB device: {adb_dev.serial} (State: {adb_dev.state})")
@@ -144,7 +154,7 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
                     if edl.wait_for_edl(timeout=30, dry_run=dry_run):
                         return True
             elif fastboot.is_fastboot_usb_connected():
-                print("\n[!] Device entered Fastboot mode (USB 05C6:9091), but host has no fastboot driver bound.")
+                print("\n[!] Device entered Fastboot mode, but host has no fastboot driver bound.")
                 print("    Unplug the stick, hold the physical reset button while plugging into USB to enter 9008 directly.")
 
             # If still not in EDL or Fastboot, try explicit adb reboot bootloader
@@ -158,7 +168,7 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
                     if edl.wait_for_edl(timeout=30, dry_run=dry_run):
                         return True
             elif fastboot.is_fastboot_usb_connected():
-                print("\n[!] Device entered Fastboot mode (USB 05C6:9091), but host has no fastboot driver bound.")
+                print("\n[!] Device entered Fastboot mode, but host has no fastboot driver bound.")
                 print("    Unplug the stick, hold the physical reset button while plugging into USB to enter 9008 directly.")
 
         # 4. OpenStick Linux (SSH) check
@@ -170,7 +180,7 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
                 _LAST_DETECTED_IMEI = network.get_stick_imei(ip, wait_seconds=4, dry_run=dry_run)
                 if _LAST_DETECTED_IMEI:
                     print(f"[+] Detected modem IMEI: {_LAST_DETECTED_IMEI}")
-            print("[*] Attempting soft-reboot to Fastboot/EDL via SSH ('sudo systemctl reboot bootloader')...")
+            print("[*] Attempting soft-reboot to Fastboot/EDL via SSH ('sudo systemctl reboot --reboot-argument=bootloader')...")
             if network.reboot_stick_to_bootloader(ip, dry_run=dry_run):
                 print("[*] Reboot command issued. Waiting for Fastboot mode...")
                 start_wait = time.time()
@@ -189,7 +199,7 @@ def ensure_device_in_edl(device: DeviceModel, dry_run: bool = False) -> bool:
                     time.sleep(1)
             else:
                 print("[-] Could not automatically authenticate via SSH with default credentials.")
-                print(f"    You can run in another terminal: ssh user@{ip} and type: sudo systemctl reboot bootloader")
+                print(f"    You can run in another terminal: ssh user@{ip} and type: sudo systemctl reboot --reboot-argument=bootloader")
 
         return False
 
@@ -483,6 +493,18 @@ def handle_linux_install(
     if backup_dir and (backup_dir / "full_emmc.bin").exists():
         device_sectors = (backup_dir / "full_emmc.bin").stat().st_size // 512
 
+    if device.expand_rootfs and not dry_run:
+        if device_sectors is None:
+            device_sectors = edl.read_device_total_sectors(loader=loader)
+        if device_sectors is None:
+            print("[-] Could not read this stick's eMMC size. Refusing to flash.", file=sys.stderr)
+            return False
+        ok, reason = edl.expand_rootfs_to_device(raw_image, device_sectors)
+        if not ok:
+            print(f"[-] Could not fit the image to this stick: {reason}.", file=sys.stderr)
+            return False
+        print(f"[+] Image fitted to this stick: {reason}.")
+
     flash_ok = edl.flash_raw_emmc_via_edl(
         image_path=raw_image,
         calibration_dir=calibration_dir,
@@ -526,6 +548,8 @@ def handle_linux_install(
             detected_imei=detected_imei,
             device_id=device.id,
         )
+        if device.id == "ufi003":
+            show_shared_identity_warning()
         return True
     return False
 
@@ -806,6 +830,8 @@ def main():
         calibration_dir = (PROJECT_ROOT / ".cache" / "dry_run_calibration") if args.dry_run else (PROJECT_ROOT / "calibration")
         if edl.has_valid_calibration(calibration_dir, device.critical_partitions):
             print(f"[+] Found existing calibration partitions in: {calibration_dir.resolve()}")
+            print("[!] They hold one stick's IMEI and radio data.")
+            print("    If they are from another stick, stop and take a backup.")
         else:
             latest_backup = edl.find_latest_valid_backup(PROJECT_ROOT, device.id)
             if latest_backup:
@@ -820,14 +846,17 @@ def main():
     # Step 3: Action Selection (Install Linux vs. Restore Stock Backup vs. Exit)
     action = show_action_menu(device)
     if action == "linux":
-        handle_linux_install(
+        installed = handle_linux_install(
             device,
             dry_run=args.dry_run,
             backup_dir=backup_dir,
             custom_image_path=args.custom_image,
         )
+        if not installed:
+            sys.exit(1)
     elif action == "stock":
-        handle_stock_recovery(device, dry_run=args.dry_run)
+        if not handle_stock_recovery(device, dry_run=args.dry_run):
+            sys.exit(1)
     else:
         print("\n[+] Exiting installer. Your backups and calibration files are saved.")
         sys.exit(0)

@@ -128,6 +128,20 @@ class TestNetwork(unittest.TestCase):
         ip = wait_for_debian_boot(timeout=2, dry_run=True)
         self.assertEqual(ip, "192.168.5.1")
 
+    def test_askpass_script_per_platform(self):
+        import os
+        from openstick.network import _write_askpass_script
+        for platform, suffix in (("win32", ".cmd"), ("linux", "")):
+            with patch("openstick.network.sys.platform", platform):
+                path = _write_askpass_script("1")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            finally:
+                os.remove(path)
+            self.assertTrue(path.endswith(suffix))
+            self.assertEqual(text.startswith("@echo 1"), platform == "win32")
+
     def test_reboot_stick_to_bootloader_dry_run(self):
         self.assertTrue(reboot_stick_to_bootloader("192.168.5.1", dry_run=True))
 

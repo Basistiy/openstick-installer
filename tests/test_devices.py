@@ -11,7 +11,8 @@ class TestDevices(unittest.TestCase):
         self.assertIn("hmuf02", devices)
         self.assertIn("hmmifib", devices)
         self.assertIn("jz08v51", devices)
-        self.assertEqual(len(devices), 4)
+        self.assertEqual(len(devices), 5)
+        self.assertIn("ufi003", devices)
 
     def test_get_uz801_by_id(self):
         dev = get_device_by_id("uz801")
@@ -94,10 +95,22 @@ class TestDevices(unittest.TestCase):
 
         dev5 = get_device_by_index(5)
         self.assertIsNotNone(dev5)
-        self.assertEqual(dev5.id, "custom")
+        self.assertEqual(dev5.id, "ufi003")
+
+        dev6 = get_device_by_index(6)
+        self.assertIsNotNone(dev6)
+        self.assertEqual(dev6.id, "custom")
 
         self.assertIsNone(get_device_by_index(0))
         self.assertIsNone(get_device_by_index(99))
+
+    def test_get_ufi003_by_id_and_aliases(self):
+        for alias in ("ufi003", "UFI003", "UFI003_MB_V02"):
+            dev = get_device_by_id(alias)
+            self.assertIsNotNone(dev)
+            self.assertEqual(dev.id, "ufi003")
+            self.assertTrue(dev.expand_rootfs)
+        self.assertFalse(get_device_by_id("uz801").expand_rootfs)
 
     def test_get_custom_device_by_id_and_aliases(self):
         dev = get_device_by_id("custom")
