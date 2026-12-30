@@ -80,7 +80,7 @@ class TestSkippedBackup(unittest.TestCase):
     def installed(self, answer, has_calibration):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(main, "PROJECT_ROOT", Path(tmp)), \
-                patch("sys.argv", ["main.py", "--board", "ufi003"]), \
+                patch("sys.argv", ["main.py", "--board", "ufi003", "--skip-bootstrap"]), \
                 patch.object(main, "prompt_backup_partitions", return_value=False), \
                 patch.object(main, "show_action_menu", return_value="linux"), \
                 patch.object(edl, "has_valid_calibration", side_effect=[has_calibration, True]), \
@@ -101,7 +101,7 @@ class TestSkippedBackup(unittest.TestCase):
             self.assertTrue(self.installed("y", has_calibration), has_calibration)
 
     def test_failed_install_exits_with_1(self):
-        with patch("sys.argv", ["main.py", "--board", "ufi003"]), \
+        with patch("sys.argv", ["main.py", "--board", "ufi003", "--skip-bootstrap"]), \
                 patch.object(main, "prompt_backup_partitions", return_value=True), \
                 patch.object(main, "handle_partition_backup", return_value=(True, Path("backup"))), \
                 patch.object(main, "show_action_menu", return_value="linux"), \
