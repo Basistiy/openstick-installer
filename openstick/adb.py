@@ -81,7 +81,16 @@ def get_stick_candidates() -> List[AdbDevice]:
     Ready ADB devices that can be a stick. Phones and tablets are often connected too, and
     must never be rebooted or flashed, so anything that does not report the stick's chipset is left out.
     """
-    return [d for d in get_adb_devices() if d.is_ready and get_platform(d.serial) == "msm8916"]
+    candidates = []
+    for device in get_adb_devices():
+        if not device.is_ready:
+            continue
+        platform = get_platform(device.serial)
+        if platform == "msm8916":
+            candidates.append(device)
+        else:
+            print(f"[*] Not using ADB device {device.serial}: its chipset is {platform or 'unknown'}, not msm8916.")
+    return candidates
 
 
 def _is_adb_root(cmd_prefix: List[str]) -> bool:

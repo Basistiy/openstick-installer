@@ -201,13 +201,14 @@ class TestMain(unittest.TestCase):
     def test_ensure_device_in_edl_via_fastboot(self, mock_wait_edl, mock_fb_reboot, mock_get_fb, _):
         mock_get_fb.return_value = [FastbootDevice(serial="162ad01f", state="fastboot")]
         device = get_device_by_id("uz801")
-        with patch("sys.stdin", io.StringIO()):
+        with patch("builtins.input", return_value="y"):
             self.assertTrue(ensure_device_in_edl(device, dry_run=False))
         mock_fb_reboot.assert_called_once_with("162ad01f", dry_run=False)
 
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
     @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.get_device_imei", return_value=None)
     @patch("openstick.adb.prepare_root")
@@ -289,6 +290,7 @@ class TestMain(unittest.TestCase):
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
     @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.prepare_root")
     @patch("openstick.adb.get_device_imei", return_value="867530901234565")
@@ -307,6 +309,7 @@ class TestMain(unittest.TestCase):
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
     @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.prepare_root")
     @patch("openstick.adb.get_device_imei", side_effect=[None, "867530901234565"])

@@ -64,7 +64,7 @@ def is_fastboot_usb_connected() -> bool:
                 timeout=5,
             )
             out = res.stdout.lower()
-            if "0x05c6" in out and "0x9091" in out:
+            if ("0x05c6" in out and "0x9091" in out) or ("0x18d1" in out and "0xd00d" in out):
                 return True
         except Exception:
             pass
