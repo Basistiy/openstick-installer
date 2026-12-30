@@ -9,6 +9,8 @@ from typing import List, Optional
 
 QUALCOMM_VID = 0x05C6
 QUALCOMM_FASTBOOT_PID = 0x9091
+# Some bootloaders, such as lk2nd, use Google's generic id
+FASTBOOT_USB_IDS = ((QUALCOMM_VID, QUALCOMM_FASTBOOT_PID), (0x18D1, 0xD00D))
 
 
 @dataclass
@@ -24,16 +26,16 @@ def is_fastboot_available() -> bool:
 
 def is_fastboot_usb_connected() -> bool:
     """
-    Check if a device in Qualcomm Fastboot/bootloader mode (05C6:9091)
+    Check if a device in Fastboot/bootloader mode (05C6:9091 or 18D1:D00D)
     is physically connected over USB, even if OS fastboot drivers are not bound.
     """
     # 1. pyusb check
     try:
         import usb.core
 
-        dev = usb.core.find(idVendor=QUALCOMM_VID, idProduct=QUALCOMM_FASTBOOT_PID)
-        if dev is not None:
-            return True
+        for vid, pid in FASTBOOT_USB_IDS:
+            if usb.core.find(idVendor=vid, idProduct=pid) is not None:
+                return True
     except Exception:
         pass
 
@@ -45,9 +47,9 @@ def is_fastboot_usb_connected() -> bool:
             vid = getattr(port, "vid", None)
             pid = getattr(port, "pid", None)
             hwid = (getattr(port, "hwid", "") or "").lower()
-            if vid == QUALCOMM_VID and pid == QUALCOMM_FASTBOOT_PID:
+            if (vid, pid) in FASTBOOT_USB_IDS:
                 return True
-            if "05c6:9091" in hwid or "05c6&pid_9091" in hwid:
+            if any(i in hwid for i in ("05c6:9091", "05c6&pid_9091", "18d1:d00d", "18d1&pid_d00d")):
                 return True
     except Exception:
         pass
@@ -62,7 +64,7 @@ def is_fastboot_usb_connected() -> bool:
                 timeout=5,
             )
             out = res.stdout.lower()
-            if "0x05c6" in out and "0x9091" in out:
+            if ("0x05c6" in out and "0x9091" in out) or ("0x18d1" in out and "0xd00d" in out):
                 return True
         except Exception:
             pass
@@ -71,7 +73,7 @@ def is_fastboot_usb_connected() -> bool:
     if shutil.which("lsusb"):
         try:
             res = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
-            if "05c6:9091" in res.stdout.lower():
+            if "05c6:9091" in res.stdout.lower() or "18d1:d00d" in res.stdout.lower():
                 return True
         except Exception:
             pass

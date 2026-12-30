@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -1387,6 +1388,66 @@ def check_image_fits(image_path: Path, device_sectors: int) -> Tuple[bool, str]:
             f"sector {last_usable}"
         )
     return True, f"image fits ({image_sectors} of {device_sectors} sectors)"
+
+
+def expand_rootfs_to_device(image_path: Path, device_sectors: int) -> Tuple[bool, str]:
+    """
+    Resize a raw image in place to exactly device_sectors: the last partition (rootfs) is
+    grown to the last usable sector and both GPT copies are rewritten. The filesystem is
+    not touched; the image grows it on first boot. Safe to repeat for another stick.
+    """
+    gpt = parse_gpt_from_raw_image(image_path)
+    meta = gpt["__metadata__"]
+    parts = [p for name, p in gpt.items() if name != "__metadata__"]
+    last = max(parts, key=lambda p: p["end_sector"], default=None)
+    if last is None or last["label"] != "rootfs":
+        return False, "rootfs is not the last partition of the image"
+    if meta["num_part_entries"] * meta["part_entry_size"] != 32 * SECTOR_SIZE:
+        return False, "unexpected GPT entry table size"
+
+    last_usable = device_sectors - GPT_BACKUP_SECTORS - 1
+    with open(image_path, "r+b") as f:
+        # The ext4 superblock gives the smallest rootfs partition that still holds the filesystem.
+        f.seek(last["byte_offset"] + 1024)
+        sb = f.read(1024)
+        if sb[56:58] != b"\x53\xef":
+            return False, "rootfs is not an ext4 filesystem"
+        blocks, log_bs = struct.unpack_from("<I", sb, 4)[0], struct.unpack_from("<I", sb, 24)[0]
+        fs_sectors = blocks * (1024 << log_bs) // SECTOR_SIZE
+        fs_end = last["start_sector"] + fs_sectors
+        if image_path.stat().st_size < fs_end * SECTOR_SIZE:
+            return False, "the image is incomplete: it ends before the end of its filesystem"
+        if fs_end - 1 > last_usable:
+            return False, f"rootfs needs sectors up to {fs_end - 1}, but this stick's last usable sector is {last_usable}"
+
+        f.seek(SECTOR_SIZE)
+        header = bytearray(f.read(SECTOR_SIZE))
+        f.seek(2 * SECTOR_SIZE)
+        entries = bytearray(f.read(32 * SECTOR_SIZE))
+        for off in range(0, len(entries), 128):
+            if struct.unpack_from("<Q", entries, off + 32)[0] == last["start_sector"]:
+                struct.pack_into("<Q", entries, off + 40, last_usable)
+
+        def build_header(current: int, other: int, table: int) -> bytes:
+            h = bytearray(header)
+            struct.pack_into("<QQQQ", h, 24, current, other, meta["first_usable_lba"], last_usable)
+            struct.pack_into("<Q", h, 72, table)
+            struct.pack_into("<I", h, 88, zlib.crc32(entries))
+            struct.pack_into("<I", h, 16, 0)
+            struct.pack_into("<I", h, 16, zlib.crc32(bytes(h[:92])))
+            return bytes(h)
+
+        # Drop everything after the filesystem (including an older backup GPT), then zero-fill.
+        f.truncate(fs_end * SECTOR_SIZE)
+        f.truncate(device_sectors * SECTOR_SIZE)
+        f.seek(0)
+        mbr = bytearray(f.read(SECTOR_SIZE))
+        struct.pack_into("<I", mbr, 446 + 12, min(device_sectors - 1, 0xFFFFFFFF))
+        f.seek(0)
+        f.write(bytes(mbr) + build_header(1, device_sectors - 1, 2) + entries)
+        f.seek((device_sectors - GPT_BACKUP_SECTORS) * SECTOR_SIZE)
+        f.write(bytes(entries) + build_header(device_sectors - 1, 1, device_sectors - GPT_BACKUP_SECTORS))
+    return True, f"rootfs grown to {(last_usable - last['start_sector'] + 1) * SECTOR_SIZE / 1e9:.2f} GB"
 
 
 def verify_flashed_image(image_path: Path, loader: Optional[Path] = None, sample_sectors: int = 64) -> bool:

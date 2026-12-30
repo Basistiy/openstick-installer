@@ -10,6 +10,7 @@ Cross-platform, minimal-action installation and flashing tool for the OpenStick 
 - **HMUF02** (`HMUF02` / `HMUF02-V05` / `zbx002` / `UF05`) — Qualcomm MSM8916 4G LTE Wi-Fi USB Modem Dongle
 - **HM-MIFIB** (`HM-MIFIB` / `MF800`) — Qualcomm MSM8916 4G LTE Mobile Wi-Fi Router with Battery & 128×128 LCD
 - **JZ08V51** (`JZ08V51` / `JZ08`) — Qualcomm MSM8916 4G LTE Mobile Wi-Fi Router with Battery & 128×128 ST7735S LCD
+- **UFI003** (`UFI003_MB_V02`) — Qualcomm MSM8916 4G LTE Wi-Fi USB Modem Dongle (image is built locally, see [UFI003 local image](#ufi003-local-image))
 
 ### Device Identification: UZ801 vs. HMUF02-V05 (`zbx002`)
 
@@ -32,7 +33,7 @@ Many white 4G LTE USB dongles share identical casing, MSM8916 Snapdragon 410 SoC
 
 - **Zero-Fuss Setup**: Automatically initializes a local Python virtual environment (`.venv`) and installs all required dependencies (`pyusb`, `pyserial`, `bkerler/edl`, etc.) with zero user intervention.
 - **Double-Click Launchers**: Native one-click launchers for **Windows** (`run.bat`), **macOS** (`run.command`), and **Linux** (`run.sh`).
-- **Automated EDL Transition**: Reboots sticks into Qualcomm 9008 EDL mode automatically via Fastboot (`fastboot oem reboot-edl`), ADB (`adb reboot edl`), or Linux SSH (`sudo systemctl reboot bootloader`), avoiding the need to dismantle casings, hold recovery buttons, or short EDL pins whenever possible.
+- **Automated EDL Transition**: Reboots sticks into Qualcomm 9008 EDL mode automatically via Fastboot (`fastboot oem reboot-edl`), ADB (`adb reboot edl`), or Linux SSH (`sudo systemctl reboot --reboot-argument=bootloader`), avoiding the need to dismantle casings, hold recovery buttons, or short EDL pins whenever possible. Over ADB it only reboots devices that report `msm8916`. It stops if more than one device could be the stick, and asks you to confirm that the device is the stick, not a phone.
 - **Full eMMC Clone**: Dumps a complete 1:1 raw eMMC image (`full_emmc.bin`) into `backups/` for 100% brick-proof local recovery.
 - **Dedicated `calibration/` Folder**: Automatically extracts your stick's unique cellular IMEI and radio calibration partitions (`modemst1`, `modemst2`, `fsg`, `fsc`, `persist`, `sec`) into the top-level `calibration/` directory. Also accepts user-provided partition dumps (`.bin` or `.img`).
 - **Instant In-Place Calibration Injection (< 0.1s)**: Reads GPT offsets directly from the downloaded universal Linux image and writes your unique calibration data directly into the raw image on disk without slow multi-gigabyte file duplication.
@@ -87,17 +88,17 @@ Launch the installer using `run.bat` (Windows), `run.command` (macOS), or `./run
 
 ```mermaid
 flowchart TD
-    A["Launch run.command / run.bat / run.sh"] --> B["Select Board:\n[1] UZ801  |  [2] HMUF02  |  [3] HM-MIFIB  |  [4] JZ08V51  |  [5] Custom image  |  [6] Create Release Image"]
-    B -->|"[1-4] Supported Boards\nor [5] Custom image"| D["Automatic Transition to EDL Mode\n(via fastboot oem reboot-edl, adb, or SSH)"]
-    B -->|"[6] Create Release Image"| R["Select target board [1-5]\nDump eMMC, strip calibration, & package dist/openstick-<board>-linux.zip"]
+    A["Launch run.command / run.bat / run.sh"] --> B["Select Board:\n[1] UZ801  |  [2] HMUF02  |  [3] HM-MIFIB  |  [4] JZ08V51  |  [5] UFI003  |  [6] Custom image  |  [7] Create Release Image"]
+    B -->|"[1-5] Supported Boards\nor [6] Custom image"| D["Automatic Transition to EDL Mode\n(via fastboot oem reboot-edl, adb, or SSH)"]
+    B -->|"[7] Create Release Image"| R["Select target board [1-6]\nDump eMMC, strip calibration, & package dist/openstick-<board>-linux.zip"]
     D --> E{"Backup Original Partitions?"}
     E -->|"Yes (Recommended)"| F["Full dump -> backups/<board>_<ts>_<imei>/full_emmc.bin\n+ Slices calibration sidecars -> calibration/*.bin"]
     E -->|"Skip"| G["Use existing calibration/*.bin"]
     F --> H["Propose Next Action:\n[1] Install Linux (Debian) [Recommended]\n[2] Restore Stock Backup\n[3] Exit"]
     G --> H
     H -->|"[1] Install Linux"| I{"Board Type?"}
-    I -->|"[1-4] Official Boards"| J["Download image from GitHub Releases"]
-    I -->|"[5] Custom image"| K["Prompt user for custom image path\n(.bin, .img, or .zip)"]
+    I -->|"[1-5] Official Boards"| J["Download image from GitHub Releases\n(UFI003: local dist/ package)"]
+    I -->|"[6] Custom image"| K["Prompt user for custom image path\n(.bin, .img, or .zip)"]
     J --> L["Inject calibration/*.bin into raw image in-place\nFlash with 'edl wf' & reboot ('edl reset')"]
     K --> L
     L --> M["Stick boots into Debian Linux!\nAuto-detects IP: ssh user@192.168.5.1 (Password: 1)"]
@@ -143,6 +144,9 @@ If you previously dumped your partitions using QFIL, Qualcomm EDL (`edl r`), or 
 - `sec.bin` (or `sec.img`)
 - `modem.bin` (or `modem.img`, optional)
 
+> [!WARNING]
+> If you skip the backup, the installer reuses the files in `calibration/` (or takes them from your latest backup). They hold one stick's IMEI and radio calibration, so they **must come from the stick you are flashing**.
+
 ---
 
 ## Connecting to Your Linux Stick
@@ -181,7 +185,7 @@ This happens when `edl.py` attempts to connect via PyUSB / `libusb`, but Windows
 6. Reconnect the stick and re-run `run.bat`.
 
 ### Windows: Fastboot `05C6:9091` Missing Driver
-When using `adb reboot edl`, some sticks reboot into Fastboot bootloader mode (`05c6:9091`). If Windows does not have an Android bootloader driver installed, `fastboot devices` will remain empty.
+When using `adb reboot edl`, some sticks reboot into Fastboot bootloader mode (`05c6:9091` or `18d1:d00d`). If Windows does not have an Android bootloader driver installed, `fastboot devices` will remain empty.
 - **Fix**: The simplest and most reliable method is hardware EDL: unplug the stick, hold down the physical recovery/reset button, and plug it into USB. This enters Qualcomm 9008 mode directly and bypasses all Fastboot driver issues.
 
 ### Windows: Qualcomm Sahara `Mode detected: error`
@@ -214,10 +218,26 @@ If an EDL operation is interrupted or immediately after a full dump completes, t
 
 ---
 
+## UFI003 Local Image
+
+The releases have no UFI003 image. Build it once, from a git clone (the release ZIP does not include the build script):
+
+```bash
+python scripts/build_ufi003_image.py   # writes dist/openstick-ufi003-linux.zip
+python main.py --board ufi003          # backup, then install
+```
+
+> [!IMPORTANT]
+> Every stick flashed with this image has the same SSH host keys and machine id. [Renew them](docs/ufi003/README.md#renew-the-ssh-keys-and-machine-id) after flashing.
+
+Details and a step-by-step guide: [`docs/ufi003/README.md`](docs/ufi003/README.md).
+
+---
+
 ## Custom Image Support
 
 If you have another MSM8916 board or want to flash a custom Linux image:
-1. Select **`[4] Custom image`** in the main menu (or run with `--custom-image <path>` or `--board custom`).
+1. Select **`[6] Custom image`** in the main menu (or run with `--custom-image <path>` or `--board custom`).
 2. The installer will prompt you to create a stock partition backup (`backups/custom_<ts>_<imei>/full_emmc.bin`) and extract unique calibration partitions (`calibration/`).
 3. When choosing **Install Linux**, the installer will ask for the path to your raw eMMC image (`.bin`, `.img`) or firmware archive (`.zip`).
 4. Your unique cellular calibration partitions will be injected in-place and flashed via Qualcomm 9008 EDL mode.

@@ -260,7 +260,7 @@ def download_and_extract_asset(
     try:
         extract_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(zip_path), "r") as z:
-            z.extractall(str(extract_dir))
+            _extract_all(z, extract_dir)
 
         # Remove macOS and documentation metadata files
         for f in extract_dir.iterdir():
@@ -275,6 +275,19 @@ def download_and_extract_asset(
     except Exception as e:
         print(f"[-] Failed to extract zip: {e}", file=sys.stderr)
         return False, None
+
+
+def _extract_all(archive: zipfile.ZipFile, dest: Path) -> None:
+    """
+    Unpack into dest, which only appears once everything is unpacked, so an interrupted
+    run can never leave part of an image to be reused and flashed.
+    """
+    partial = dest.with_name(dest.name + ".part")
+    shutil.rmtree(partial, ignore_errors=True)
+    archive.extractall(str(partial))
+    if dest.exists():
+        shutil.rmtree(dest)
+    partial.rename(dest)
 
 
 def extract_local_release_zip(
@@ -303,7 +316,7 @@ def extract_local_release_zip(
     try:
         extract_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(zip_path), "r") as z:
-            z.extractall(str(extract_dir))
+            _extract_all(z, extract_dir)
         print(f"[+] Extracted local firmware files to: {extract_dir.relative_to(project_root)}")
         return True, extract_dir
     except Exception as e:
@@ -347,7 +360,7 @@ def extract_custom_image_archive(
     try:
         extract_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(zip_path), "r") as z:
-            z.extractall(str(extract_dir))
+            _extract_all(z, extract_dir)
 
         for f in extract_dir.iterdir():
             if f.is_file() and (f.suffix.lower() in [".txt", ".md", ".json", ".zip", ".log"] or f.name.startswith(".")):
@@ -433,5 +446,6 @@ def prepare_custom_raw_image(
         shutil.copyfile(image_path, working_copy)
         return True, working_copy
     except OSError as e:
-        print(f"[!] Could not create working copy in .cache ({e}). Using original image directly.")
-        return True, image_path
+        # Never fall back to the original: calibration is written into the image that gets flashed
+        print(f"[-] Could not create a working copy in .cache: {e}", file=sys.stderr)
+        return False, None

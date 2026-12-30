@@ -63,13 +63,13 @@ class TestUI(unittest.TestCase):
         self.assertIsNotNone(dev)
         self.assertEqual(dev.id, "jz08v51")
 
-    @patch("builtins.input", return_value="5")
+    @patch("builtins.input", return_value="6")
     def test_show_board_menu_select_custom(self, _):
         dev = show_board_menu()
         self.assertIsNotNone(dev)
         self.assertEqual(dev.id, "custom")
 
-    @patch("builtins.input", return_value="6")
+    @patch("builtins.input", return_value="7")
     def test_show_board_menu_select_create_release(self, _):
         dev = show_board_menu()
         self.assertIsNotNone(dev)
@@ -88,7 +88,7 @@ class TestUI(unittest.TestCase):
         output = captured.getvalue()
         self.assertIn("https://github.com/Basistiy/openstick-installer/issues", output)
         self.assertIn("BOARD SUPPORT REQUEST", output)
-        self.assertIn("UZ801, HMUF02, HMMIFIB and JZ08V51", output)
+        self.assertIn("UZ801, HMUF02, HMMIFIB, JZ08V51 and UFI003", output)
 
     def test_format_size(self):
         self.assertEqual(format_size(500), "500 B")

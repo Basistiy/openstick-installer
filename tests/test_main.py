@@ -112,7 +112,7 @@ class TestMain(unittest.TestCase):
         self.assertIn("JZ08V51 Battery & LCD Utilities:", output)
 
     @patch("sys.argv", ["main.py", "--dry-run"])
-    @patch("builtins.input", side_effect=["5", "y", "1", "/mock/custom_image.bin"])
+    @patch("builtins.input", side_effect=["6", "y", "1", "/mock/custom_image.bin"])
     def test_main_custom_board_interactive_flow_dry_run(self, mock_input):
         captured = io.StringIO()
         with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
@@ -182,7 +182,7 @@ class TestMain(unittest.TestCase):
         self.assertIn("RELEASE IMAGE GENERATION COMPLETED SUCCESSFULLY", output)
 
     @patch("sys.argv", ["main.py", "--dry-run"])
-    @patch("builtins.input", side_effect=["6", "4"])
+    @patch("builtins.input", side_effect=["7", "4"])
     def test_main_interactive_create_release_from_main_menu_dry_run(self, mock_input):
         captured = io.StringIO()
         with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
@@ -201,11 +201,14 @@ class TestMain(unittest.TestCase):
     def test_ensure_device_in_edl_via_fastboot(self, mock_wait_edl, mock_fb_reboot, mock_get_fb, _):
         mock_get_fb.return_value = [FastbootDevice(serial="162ad01f", state="fastboot")]
         device = get_device_by_id("uz801")
-        self.assertTrue(ensure_device_in_edl(device, dry_run=False))
+        with patch("builtins.input", return_value="y"):
+            self.assertTrue(ensure_device_in_edl(device, dry_run=False))
         mock_fb_reboot.assert_called_once_with("162ad01f", dry_run=False)
 
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
+    @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.get_device_imei", return_value=None)
     @patch("openstick.adb.prepare_root")
@@ -286,6 +289,8 @@ class TestMain(unittest.TestCase):
 
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
+    @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.prepare_root")
     @patch("openstick.adb.get_device_imei", return_value="867530901234565")
@@ -303,6 +308,8 @@ class TestMain(unittest.TestCase):
 
     @patch("openstick.edl.is_edl_connected", return_value=False)
     @patch("openstick.fastboot.get_fastboot_devices", return_value=[])
+    @patch("openstick.adb.get_platform", new=lambda serial: "msm8916")
+    @patch("builtins.input", new=lambda _: "y")
     @patch("openstick.adb.get_adb_devices")
     @patch("openstick.adb.prepare_root")
     @patch("openstick.adb.get_device_imei", side_effect=[None, "867530901234565"])
@@ -392,6 +399,7 @@ class TestMain(unittest.TestCase):
              patch("openstick.edl.is_edl_connected", return_value=True), \
              patch("openstick.edl.flash_raw_emmc_via_edl", return_value=True), \
              patch("openstick.network.wait_for_debian_boot", return_value="192.168.5.1"), \
+             patch("openstick.network.ensure_stick_led_test"), \
              patch("openstick.network.get_stick_imei", return_value="867530901234565") as mock_ssh_imei, \
              patch("sys.stdout", captured):
             ok = handle_linux_install(device, dry_run=False, backup_dir=backup_dir)
@@ -424,6 +432,7 @@ class TestMain(unittest.TestCase):
              patch("openstick.edl.is_edl_connected", return_value=True), \
              patch("openstick.edl.flash_raw_emmc_via_edl", return_value=True), \
              patch("openstick.network.wait_for_debian_boot", return_value="192.168.5.1"), \
+             patch("openstick.network.ensure_stick_led_test"), \
              patch("openstick.network.get_stick_imei", return_value="867530901234565"), \
              patch("sys.stdout", io.StringIO()):
             ok = handle_linux_install(device, dry_run=False, backup_dir=None)
@@ -471,6 +480,13 @@ class TestMain(unittest.TestCase):
              patch("sys.stdout", io.StringIO()):
             self.assertTrue(handle_linux_install(device, dry_run=False))
             mock_flash.assert_called_once()
+
+    def test_shared_identity_warning_only_after_ufi003_flash(self):
+        for board, expected in (("ufi003", True), ("uz801", False)):
+            captured = io.StringIO()
+            with patch("main.PROJECT_ROOT", self.test_dir), patch("sys.stdout", captured):
+                self.assertTrue(handle_linux_install(get_device_by_id(board), dry_run=True))
+            self.assertEqual("systemd-machine-id-setup" in captured.getvalue(), expected)
 
     def test_handle_linux_install_custom_image_bin(self):
         calib_dir, _, _, loader_path = self._prepare_mock_install_workspace()

@@ -61,6 +61,38 @@ def get_adb_devices() -> List[AdbDevice]:
     return devices
 
 
+def get_platform(serial: str) -> str:
+    """Chipset an Android device reports, such as 'msm8916', or '' if it cannot be read."""
+    try:
+        res = subprocess.run(
+            ["adb", "-s", serial, "shell", "getprop", "ro.board.platform"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        )
+        return (res.stdout or "").strip().lower()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def get_stick_candidates() -> List[AdbDevice]:
+    """
+    Ready ADB devices that can be a stick. Phones and tablets are often connected too, and
+    must never be rebooted or flashed, so anything that does not report the stick's chipset is left out.
+    """
+    candidates = []
+    for device in get_adb_devices():
+        if not device.is_ready:
+            continue
+        platform = get_platform(device.serial)
+        if platform == "msm8916":
+            candidates.append(device)
+        else:
+            print(f"[*] Not using ADB device {device.serial}: its chipset is {platform or 'unknown'}, not msm8916.")
+    return candidates
+
+
 def _is_adb_root(cmd_prefix: List[str]) -> bool:
     """Return True if the current ADB shell session runs with uid=0 (root)."""
     try:

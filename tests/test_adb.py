@@ -68,6 +68,18 @@ class TestAdb(unittest.TestCase):
             timeout=10,
         )
 
+    def test_stick_candidates_leave_out_phones(self):
+        from openstick import adb
+        devices = [
+            adb.AdbDevice(serial="phone", state="device"),
+            adb.AdbDevice(serial="stick", state="device"),
+            adb.AdbDevice(serial="locked", state="unauthorized"),
+        ]
+        platforms = {"phone": "sun", "stick": "msm8916"}
+        with patch("openstick.adb.get_adb_devices", return_value=devices), \
+             patch("openstick.adb.get_platform", side_effect=platforms.get):
+            self.assertEqual([d.serial for d in adb.get_stick_candidates()], ["stick"])
+
     @patch("openstick.adb.get_adb_devices")
     def test_wait_for_device_found(self, mock_get):
         mock_dev = AdbDevice(serial="test_serial", state="device")

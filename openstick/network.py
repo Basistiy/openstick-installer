@@ -8,6 +8,7 @@ import base64
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -442,41 +443,37 @@ def get_stick_imei(
         except Exception:
             pass
 
-    # Method 2: SSH_ASKPASS on Unix (macOS / Linux)
-    if sys.platform != "win32":
-        askpass_script = None
-        try:
-            with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                f.write(f"#!/bin/sh\necho '{password}'\n")
-                askpass_script = f.name
-            os.chmod(askpass_script, 0o755)
+    # Method 2: SSH_ASKPASS
+    askpass_script = None
+    try:
+        askpass_script = _write_askpass_script(password)
 
-            env = os.environ.copy()
-            env["SSH_ASKPASS"] = askpass_script
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = ":0"
+        env = os.environ.copy()
+        env["SSH_ASKPASS"] = askpass_script
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = ":0"
 
-            res = subprocess.run(
-                [ssh_bin] + ssh_opts + [target, remote_cmd],
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=cmd_timeout,
-            )
-            imei = parse_imei_from_output(res.stdout)
-            if imei:
-                return imei
-            if res.returncode == 0 or _has_ssh_transport_error(res):
-                return None
-        except Exception:
-            pass
-        finally:
-            if askpass_script and os.path.exists(askpass_script):
-                try:
-                    os.remove(askpass_script)
-                except OSError:
-                    pass
+        res = subprocess.run(
+            [ssh_bin] + ssh_opts + [target, remote_cmd],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=cmd_timeout,
+        )
+        imei = parse_imei_from_output(res.stdout)
+        if imei:
+            return imei
+        if res.returncode == 0 or _has_ssh_transport_error(res):
+            return None
+    except Exception:
+        pass
+    finally:
+        if askpass_script and os.path.exists(askpass_script):
+            try:
+                os.remove(askpass_script)
+            except OSError:
+                pass
 
     # Method 3: Direct non-interactive SSH invocation (SSH keys / passwordless)
     try:
@@ -490,6 +487,16 @@ def get_stick_imei(
         return parse_imei_from_output(res.stdout)
     except Exception:
         return None
+
+
+def _write_askpass_script(password: str) -> str:
+    """Temporary script that hands ssh the password (SSH_ASKPASS). The caller deletes it."""
+    windows = sys.platform == "win32"
+    with tempfile.NamedTemporaryFile("w", suffix=".cmd" if windows else "", delete=False) as f:
+        f.write(f"@echo {password}\n" if windows else f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(password)}\n")
+    if not windows:
+        os.chmod(f.name, 0o700)
+    return f.name
 
 
 def _did_ssh_reboot_succeed(result: subprocess.CompletedProcess) -> bool:
@@ -530,7 +537,8 @@ def reboot_stick_to_bootloader(
     Handles standard OpenStick Debian credentials ('user' / '1' with passwordless sudo).
     """
     if dry_run:
-        print(f"[DRY-RUN] Simulating SSH command to {user}@{ip}: 'sudo systemctl reboot bootloader'...")
+        print(f"[DRY-RUN] Simulating SSH command to {user}@{ip}:")
+        print(f"    'sudo systemctl reboot --reboot-argument=bootloader'...")
         return True
 
     ssh_bin = shutil.which("ssh")
@@ -539,7 +547,8 @@ def reboot_stick_to_bootloader(
 
     # Command sequence to trigger reboot into bootloader / fastboot
     remote_cmd = (
-        "sudo systemctl reboot bootloader 2>/dev/null "
+        "sudo systemctl reboot --reboot-argument=bootloader 2>/dev/null "
+        "|| sudo systemctl reboot bootloader 2>/dev/null "
         "|| sudo reboot bootloader 2>/dev/null "
         "|| sudo systemctl reboot edl 2>/dev/null "
         "|| sudo reboot edl 2>/dev/null "
@@ -573,39 +582,35 @@ def reboot_stick_to_bootloader(
         except Exception:
             pass
 
-    # Method 2: SSH_ASKPASS on Unix (macOS / Linux)
-    if sys.platform != "win32":
-        askpass_script = None
-        try:
-            with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                f.write(f"#!/bin/sh\necho '{password}'\n")
-                askpass_script = f.name
-            os.chmod(askpass_script, 0o755)
+    # Method 2: SSH_ASKPASS
+    askpass_script = None
+    try:
+        askpass_script = _write_askpass_script(password)
 
-            env = os.environ.copy()
-            env["SSH_ASKPASS"] = askpass_script
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = ":0"
+        env = os.environ.copy()
+        env["SSH_ASKPASS"] = askpass_script
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = ":0"
 
-            res = subprocess.run(
-                [ssh_bin] + ssh_opts + [target, remote_cmd],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if _did_ssh_reboot_succeed(res):
-                return True
-        except subprocess.TimeoutExpired:
+        res = subprocess.run(
+            [ssh_bin] + ssh_opts + [target, remote_cmd],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if _did_ssh_reboot_succeed(res):
             return True
-        except Exception:
-            pass
-        finally:
-            if askpass_script and os.path.exists(askpass_script):
-                try:
-                    os.remove(askpass_script)
-                except OSError:
-                    pass
+    except subprocess.TimeoutExpired:
+        return True
+    except Exception:
+        pass
+    finally:
+        if askpass_script and os.path.exists(askpass_script):
+            try:
+                os.remove(askpass_script)
+            except OSError:
+                pass
 
     # Method 3: Direct non-interactive SSH invocation (works if SSH keys or passwordless SSH is configured)
     try:
@@ -665,37 +670,33 @@ def run_ssh_command(
         except Exception as e:
             return False, "", str(e)
 
-    # Method 2: SSH_ASKPASS on Unix (macOS / Linux)
-    if sys.platform != "win32":
-        askpass_script = None
-        try:
-            with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                f.write(f"#!/bin/sh\necho '{password}'\n")
-                askpass_script = f.name
-            os.chmod(askpass_script, 0o755)
+    # Method 2: SSH_ASKPASS
+    askpass_script = None
+    try:
+        askpass_script = _write_askpass_script(password)
 
-            env = os.environ.copy()
-            env["SSH_ASKPASS"] = askpass_script
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = ":0"
+        env = os.environ.copy()
+        env["SSH_ASKPASS"] = askpass_script
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = ":0"
 
-            res = subprocess.run(
-                [ssh_bin] + ssh_opts + [target, remote_cmd],
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-            return (res.returncode == 0, res.stdout, res.stderr)
-        except Exception as e:
-            return False, "", str(e)
-        finally:
-            if askpass_script and os.path.exists(askpass_script):
-                try:
-                    os.remove(askpass_script)
-                except OSError:
-                    pass
+        res = subprocess.run(
+            [ssh_bin] + ssh_opts + [target, remote_cmd],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return (res.returncode == 0, res.stdout, res.stderr)
+    except Exception as e:
+        return False, "", str(e)
+    finally:
+        if askpass_script and os.path.exists(askpass_script):
+            try:
+                os.remove(askpass_script)
+            except OSError:
+                pass
 
     # Method 3: Direct non-interactive SSH invocation
     try:
@@ -731,7 +732,7 @@ def ensure_stick_led_test(
     if not local_script.is_file():
         return False
 
-    script_bytes = local_script.read_bytes()
+    script_bytes = local_script.read_bytes().replace(b"\r\n", b"\n")
     b64_content = base64.b64encode(script_bytes).decode("ascii")
 
     remote_cmd = (

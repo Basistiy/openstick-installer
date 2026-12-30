@@ -19,6 +19,8 @@ class DeviceModel:
         default_factory=lambda: ["modemst1", "modemst2", "fsg", "fsc", "persist", "sec"]
     )
     notes: List[str] = field(default_factory=list)
+    # Image ships with a minimal rootfs partition; grow it to the stick's eMMC size before flashing.
+    expand_rootfs: bool = False
 
 
 # Supported devices registry
@@ -92,6 +94,20 @@ DEVICES: Dict[str, DeviceModel] = {
             "Critical calibration partitions: modemst1, modemst2, fsg, fsc, persist, sec (contain unique IMEI and RF calibration).",
         ],
     ),
+    "ufi003": DeviceModel(
+        id="ufi003",
+        name="UFI003 (4G LTE USB Modem Dongle)",
+        description="Qualcomm MSM8916 4G LTE Wi-Fi USB dongle (UFI003_MB_V02 PCB).",
+        ram="512MB LPDDR3",
+        storage="4GB eMMC",
+        notes=[
+            "Silkscreen: 'UFI003_MB_V02'. Do not flash a UZ801 or HMUF02 image on this board.",
+            "Image: built locally with 'python scripts/build_ufi003_image.py' (writes dist/openstick-ufi003-linux.zip).",
+            "EDL mode: Hold the button next to the SIM slot while plugging into USB.",
+            "Critical calibration partitions: modemst1, modemst2, fsg, fsc, persist, sec (contain unique IMEI and RF calibration).",
+        ],
+        expand_rootfs=True,
+    ),
 }
 
 CUSTOM_DEVICE = DeviceModel(
@@ -127,6 +143,8 @@ DEVICE_ALIASES: Dict[str, str] = {
     "jz08": "jz08v51",
     "jz08-v51": "jz08v51",
     "jz08_v51": "jz08v51",
+    "ufi003_mb_v02": "ufi003",
+    "ufi003-mb-v02": "ufi003",
     "custom-image": "custom",
     "custom_image": "custom",
     "other": "custom",
