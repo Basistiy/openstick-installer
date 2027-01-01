@@ -847,6 +847,16 @@ SSH_HOST_KEY_FILES = [
     "/etc/ssh/ssh_host_dsa_key.pub",
 ]
 
+# Generated on the device. Shared between sticks they give every stick the same identity (journal,
+# DHCPv6 DUID, stable IPv6 addresses). Each one is made again when it is missing.
+MACHINE_IDENTITY_FILES = [
+    "/etc/machine-id",
+    "/var/lib/dbus/machine-id",
+    "/var/lib/NetworkManager/secret_key",
+    "/var/lib/systemd/credential.secret",
+    "/var/lib/systemd/random-seed",
+]
+
 SSH_CHECK_HOSTKEYS_SERVICE_CONTENT = """[Unit]
 Description=Regenerate SSH host keys if they're missing
 PartOf=ssh.service
@@ -877,7 +887,7 @@ def clean_rootfs_sensitive_data(
 ) -> Tuple[bool, List[str]]:
     """
     Remove sensitive user and host artifacts (.bash_history, user SSH keys,
-    SSH host keys, logs) directly from the ext4 rootfs partition inside a raw eMMC
+    SSH host keys, machine identity, logs) directly from the ext4 rootfs partition inside a raw eMMC
     image using debugfs. Also installs ssh-check-hostkeys.service to regenerate
     SSH host keys on first boot and ensures /usr/local/bin/led-test is injected.
     """
@@ -936,6 +946,7 @@ def clean_rootfs_sensitive_data(
         "/root/.ssh/id_rsa",
         "/root/.ssh/id_rsa.pub",
         *SSH_HOST_KEY_FILES,
+        *MACHINE_IDENTITY_FILES,
         "/var/log/wtmp",
         "/var/log/wtmp.db",
         "/var/log/btmp",
@@ -963,6 +974,8 @@ def clean_rootfs_sensitive_data(
                         files_to_remove.append(candidate)
     except Exception:
         pass
+
+    dirs_to_remove = []
 
     # Also discover and remove systemd binary journal files (/var/log/journal/<machine-id>/*.journal*)
     # which can otherwise retain ModemManager IMEI and session logs.
@@ -992,12 +1005,14 @@ def clean_rootfs_sensitive_data(
                             sub_mode, sub_name = sub_parts[1], sub_parts[4]
                             if sub_name not in ("", ".", "..") and not sub_mode.startswith("04"):
                                 files_to_remove.append(f"/var/log/journal/{entry_name}/{sub_name}")
+                    # Named after the old machine-id
+                    dirs_to_remove.append(f"/var/log/journal/{entry_name}")
                 else:
                     files_to_remove.append(f"/var/log/journal/{entry_name}")
     except Exception:
         pass
 
-    rm_commands = [f"rm {f}" for f in files_to_remove]
+    rm_commands = [f"rm {f}" for f in files_to_remove] + [f"rmdir {d}" for d in dirs_to_remove]
     cleaned_items.extend(files_to_remove)
 
     try:
@@ -1009,6 +1024,27 @@ def clean_rootfs_sensitive_data(
             text=True,
             timeout=60,
         )
+
+        # An empty /etc/machine-id, not a missing one: systemd fills it in at the next boot, but does not
+        # treat that boot as a first boot, which would enable every unit its presets allow. The D-Bus copy
+        # becomes a link, because systemd takes the ID from that file when /etc/machine-id is empty.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            empty_file = Path(tmpdir) / "machine-id"
+            empty_file.touch()
+            machine_id_cmds = [
+                f'write "{empty_file}" /etc/machine-id',
+                "set_inode_field /etc/machine-id mode 0100444",
+                "set_inode_field /etc/machine-id uid 0",
+                "set_inode_field /etc/machine-id gid 0",
+                "symlink /var/lib/dbus/machine-id /etc/machine-id",
+            ]
+            subprocess.run(
+                [str(debugfs_bin), "-w", debugfs_target],
+                input="\n".join(machine_id_cmds) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
 
         # Step 2: Inject ssh-check-hostkeys.service to regenerate SSH host keys on first boot
         if inject_ssh_hostkey_service:

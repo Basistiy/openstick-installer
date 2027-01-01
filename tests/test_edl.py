@@ -28,6 +28,7 @@ from openstick.edl import (
     has_edl_udev_rules,
     DEFAULT_CALIBRATION_PARTITIONS,
     ALL_CALIBRATION_PARTITIONS,
+    MACHINE_IDENTITY_FILES,
     SSH_HOST_KEY_FILES,
 )
 from tests.fakes import FakeProcess, write_valid_dump
@@ -307,13 +308,16 @@ class TestEdl(unittest.TestCase):
         write_calls = [
             call for call in mock_run.call_args_list if "-w" in call[0][0]
         ]
-        self.assertGreaterEqual(len(write_calls), 2)
+        self.assertGreaterEqual(len(write_calls), 3)
         rm_input = write_calls[0][1]["input"]
         for key_path in SSH_HOST_KEY_FILES:
             self.assertIn(f"rm {key_path}", rm_input)
         self.assertIn("rm /etc/ssh/ssh_host_custom_key", rm_input)
 
-        service_input = write_calls[1][1]["input"]
+        for identity_path in MACHINE_IDENTITY_FILES:
+            self.assertIn(f"rm {identity_path}", rm_input)
+
+        service_input = next(c[1]["input"] for c in write_calls if "ssh-check-hostkeys" in c[1]["input"])
         self.assertIn("write ", service_input)
         self.assertIn("/etc/systemd/system/ssh-check-hostkeys.service", service_input)
         self.assertIn(
@@ -360,6 +364,20 @@ class TestEdl(unittest.TestCase):
             f"write {dummy_key} /etc/ssh/ssh_host_ed25519_key",
             f"write {dummy_key} /etc/ssh/ssh_host_ed25519_key.pub",
             f"write {dummy_cfg} /etc/ssh/sshd_config",
+            "mkdir /var",
+            "mkdir /var/lib",
+            "mkdir /var/lib/dbus",
+            "mkdir /var/lib/NetworkManager",
+            f"write {dummy_key} /etc/machine-id",
+            f"write {dummy_key} /var/lib/dbus/machine-id",
+            f"write {dummy_key} /var/lib/NetworkManager/secret_key",
+            "mkdir /var/lib/systemd",
+            f"write {dummy_key} /var/lib/systemd/random-seed",
+            f"write {dummy_key} /var/lib/systemd/credential.secret",
+            "mkdir /var/log",
+            "mkdir /var/log/journal",
+            "mkdir /var/log/journal/0123456789abcdef0123456789abcdef",
+            f"write {dummy_key} /var/log/journal/0123456789abcdef0123456789abcdef/system.journal",
         ]
         subprocess.run(
             [str(debugfs_bin), "-w", str(ext4_slice)],
@@ -387,6 +405,20 @@ class TestEdl(unittest.TestCase):
         )
         self.assertNotIn("ssh_host_ed25519_key", ls_ssh.stdout)
         self.assertIn("sshd_config", ls_ssh.stdout)
+
+        def debugfs(command):
+            return subprocess.run(
+                [str(debugfs_bin), "-R", command, target], capture_output=True, text=True, check=True
+            ).stdout
+
+        machine_id = debugfs("stat /etc/machine-id")
+        self.assertRegex(machine_id, r"Type: regular\s+Mode:\s+0444")
+        self.assertRegex(machine_id, r"(?m)^User:.*\bSize: 0$")
+        self.assertIn('Fast link dest: "/etc/machine-id"', debugfs("stat /var/lib/dbus/machine-id"))
+        self.assertNotIn("secret_key", debugfs("ls -p /var/lib/NetworkManager"))
+        self.assertNotIn("random-seed", debugfs("ls -p /var/lib/systemd"))
+        self.assertNotIn("credential.secret", debugfs("ls -p /var/lib/systemd"))
+        self.assertNotIn("0123456789abcdef", debugfs("ls -p /var/log/journal"))
 
         cat_unit = subprocess.run(
             [str(debugfs_bin), "-R", "cat /etc/systemd/system/ssh-check-hostkeys.service", target],
