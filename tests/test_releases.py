@@ -80,6 +80,27 @@ class TestReleases(unittest.TestCase):
         self.assertIsNotNone(extracted)
         self.assertTrue((extracted / "full_emmc.bin").is_file())
 
+    def test_extract_local_release_zip_reextracts_truncated_cache(self):
+        import zipfile
+        raw_src = self.test_dir / "src_emmc.bin"
+        create_synthetic_raw_image(raw_src)
+        full_size = raw_src.stat().st_size
+        local_zip = self.test_dir / "openstick-jz08v51-linux.zip"
+        with zipfile.ZipFile(local_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(raw_src, arcname="full_emmc.bin")
+
+        ok, extracted = extract_local_release_zip(local_zip, self.test_dir)
+        self.assertTrue(ok)
+        cached_bin = extracted / "full_emmc.bin"
+        # Simulate an interrupted/out-of-space extraction with a newer mtime
+        with open(cached_bin, "r+b") as f:
+            f.truncate(full_size // 2)
+        self.assertEqual(cached_bin.stat().st_size, full_size // 2)
+
+        ok, extracted = extract_local_release_zip(local_zip, self.test_dir)
+        self.assertTrue(ok)
+        self.assertEqual((extracted / "full_emmc.bin").stat().st_size, full_size)
+
     def test_find_matching_asset_stock(self):
         release = {
             "assets": [

@@ -277,6 +277,23 @@ def download_and_extract_asset(
         return False, None
 
 
+def _expected_zip_raw_image_size(zip_path: Path) -> Optional[int]:
+    """Return the uncompressed size of the raw image (.bin/.img) entry inside zip_path."""
+    try:
+        with zipfile.ZipFile(str(zip_path), "r") as z:
+            candidates = [
+                info.file_size
+                for info in z.infolist()
+                if not info.is_dir()
+                and "__MACOSX" not in info.filename
+                and not Path(info.filename).name.startswith("._")
+                and Path(info.filename).suffix.lower() in (".bin", ".img")
+            ]
+            return max(candidates) if candidates else None
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
 def extract_local_release_zip(
     zip_path: Path,
     project_root: Path,
@@ -288,25 +305,35 @@ def extract_local_release_zip(
     if not zip_path.is_file():
         return False, None
 
+    expected_size = _expected_zip_raw_image_size(zip_path)
     extract_dir = project_root / ".cache" / "releases" / "local" / zip_path.stem
     if extract_dir.exists() and any(extract_dir.iterdir()):
-        # Refresh extraction if local zip is newer than cached extracted folder
+        # Refresh extraction if local zip is newer or cached image was truncated
         try:
             cached_img = find_raw_image_in_dir(extract_dir)
-            if cached_img and cached_img.stat().st_mtime >= zip_path.stat().st_mtime:
+            size_ok = expected_size is None or (cached_img is not None and cached_img.stat().st_size == expected_size)
+            if cached_img and size_ok and cached_img.stat().st_mtime >= zip_path.stat().st_mtime:
                 print(f"[+] Found cached local image files in: {extract_dir.relative_to(project_root)}")
                 return True, extract_dir
+            if cached_img and not size_ok:
+                print(
+                    f"[!] Cached image {cached_img.name} is incomplete "
+                    f"({cached_img.stat().st_size} of {expected_size} bytes); re-extracting..."
+                )
         except OSError:
             pass
 
     print(f"[*] Extracting local firmware package {zip_path.name}...")
     try:
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
         extract_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(zip_path), "r") as z:
             z.extractall(str(extract_dir))
         print(f"[+] Extracted local firmware files to: {extract_dir.relative_to(project_root)}")
         return True, extract_dir
     except Exception as e:
+        shutil.rmtree(extract_dir, ignore_errors=True)
         print(f"[-] Failed to extract local zip {zip_path.name}: {e}", file=sys.stderr)
         return False, None
 
@@ -333,11 +360,13 @@ def extract_custom_image_archive(
         print(f"[-] Custom image archive not found: {zip_path}", file=sys.stderr)
         return False, None
 
+    expected_size = _expected_zip_raw_image_size(zip_path)
     extract_dir = project_root / ".cache" / "releases" / "custom" / zip_path.stem
     if extract_dir.exists() and any(extract_dir.iterdir()):
         try:
             cached_img = find_raw_image_in_dir(extract_dir)
-            if cached_img and cached_img.stat().st_mtime >= zip_path.stat().st_mtime:
+            size_ok = expected_size is None or (cached_img is not None and cached_img.stat().st_size == expected_size)
+            if cached_img and size_ok and cached_img.stat().st_mtime >= zip_path.stat().st_mtime:
                 print(f"[+] Found cached extracted custom image in: {extract_dir.relative_to(project_root)}")
                 return True, extract_dir
         except OSError:
@@ -345,6 +374,8 @@ def extract_custom_image_archive(
 
     print(f"[*] Extracting custom image archive {zip_path.name}...")
     try:
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
         extract_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(str(zip_path), "r") as z:
             z.extractall(str(extract_dir))
@@ -359,6 +390,7 @@ def extract_custom_image_archive(
         print(f"[+] Extracted custom firmware files to: {extract_dir.relative_to(project_root)}")
         return True, extract_dir
     except Exception as e:
+        shutil.rmtree(extract_dir, ignore_errors=True)
         print(f"[-] Failed to extract custom zip {zip_path.name}: {e}", file=sys.stderr)
         return False, None
 
