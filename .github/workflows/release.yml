@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
-          for board in uz801 hmuf02 hmmifib; do
+          for board in uz801 hmuf02 hmmifib jz08v51; do
             asset_name="openstick-${board}-linux.zip"
             dest_path="dist/${asset_name}"
             if [ ! -f "${dest_path}" ]; then
