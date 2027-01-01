@@ -10,6 +10,7 @@ from openstick.edl import (
     check_image_fits,
     create_synthetic_raw_image,
     flash_raw_emmc_via_edl,
+    parse_storage_info_sectors,
     read_device_total_sectors,
     verify_flashed_image,
 )
@@ -72,23 +73,54 @@ class TestFlashSafety(unittest.TestCase):
         self.assertFalse(fits)
         self.assertIn("8300", reason)
 
+    def test_parse_storage_info_sectors_legacy_kv(self):
+        logs = [
+            "num_partition_sectors=7675904",
+            "SECTOR_SIZE_IN_BYTES=512",
+            "num_physical_partitions=3",
+        ]
+        self.assertEqual(parse_storage_info_sectors(logs), 7675904)
+
+    def test_parse_storage_info_sectors_json(self):
+        logs = ['INFO: {"storage_info": {"total_blocks": 7675904, "block_size": 512}}']
+        self.assertEqual(parse_storage_info_sectors(logs), 7675904)
+
+    def test_read_device_total_sectors_prefers_hardware_over_shrunk_gpt(self):
+        stick = FakeStick(DEVICE_SECTORS, self.stock)
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=8310):
+            self.assertEqual(read_device_total_sectors(), 8310)
+
     def test_read_device_total_sectors_from_gpt(self):
         stick = FakeStick(DEVICE_SECTORS, self.stock)
-        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command):
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=None):
             self.assertEqual(read_device_total_sectors(), DEVICE_SECTORS)
 
     def test_read_device_total_sectors_without_gpt(self):
         stick = FakeStick(DEVICE_SECTORS, self.stock)
         stick.data[512:520] = b"\x00" * 8
-        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command):
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=None):
             self.assertIsNone(read_device_total_sectors())
 
     def test_flash_refuses_image_larger_than_stick(self):
         stick = FakeStick(DEVICE_SECTORS, self.stock)
-        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command):
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=None):
             ok = flash_raw_emmc_via_edl(self.large, inject_calibration=False)
         self.assertFalse(ok)
         self.assertNotIn("wf", stick.calls)
+
+    def test_flash_allows_image_when_hardware_size_exceeds_shrunk_gpt(self):
+        # Stick's real eMMC is 8400 sectors, but its current GPT only claims DEVICE_SECTORS (8192).
+        stick = FakeStick(8400, self.stock)
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=8400):
+            ok = flash_raw_emmc_via_edl(self.large, inject_calibration=False)
+        self.assertTrue(ok)
+        self.assertIn("wf", stick.calls)
+        self.assertEqual(stick.calls[-1], "reset")
 
     def test_flash_refuses_injection_without_calibration_dir(self):
         with patch("openstick.edl.run_edl_command") as mock_edl:
@@ -99,7 +131,8 @@ class TestFlashSafety(unittest.TestCase):
 
     def test_flash_detects_write_that_reported_success(self):
         stick = FakeStick(DEVICE_SECTORS, self.stock, write_succeeds=False)
-        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command):
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=None):
             ok = flash_raw_emmc_via_edl(self.small, inject_calibration=False)
         self.assertFalse(ok)
         self.assertIn("wf", stick.calls)
@@ -107,7 +140,8 @@ class TestFlashSafety(unittest.TestCase):
 
     def test_flash_verifies_and_resets_on_success(self):
         stick = FakeStick(DEVICE_SECTORS, self.stock)
-        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command):
+        with patch("openstick.edl.run_edl_command", side_effect=stick.run_edl_command), \
+             patch("openstick.edl.read_device_emmc_sectors", return_value=None):
             ok = flash_raw_emmc_via_edl(self.small, inject_calibration=False)
         self.assertTrue(ok)
         self.assertEqual(stick.calls[-1], "reset")

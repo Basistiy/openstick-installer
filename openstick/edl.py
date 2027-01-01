@@ -1,6 +1,7 @@
 """Qualcomm EDL (Emergency Download / 9008 mode) and raw eMMC image engine."""
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -1349,20 +1350,140 @@ SECTOR_SIZE = 512
 GPT_BACKUP_SECTORS = 33  # backup partition entries (32) + backup header (1)
 
 
+def parse_storage_info_sectors(log_lines: List[str]) -> Optional[int]:
+    """
+    Parse total eMMC size (in 512-byte sectors) from Firehose getstorageinfo log lines.
+    Supports both legacy key=value output (e.g. MSM8916 'num_partition_sectors=7675904')
+    and newer JSON 'storage_info' reports ('total_blocks' + 'block_size').
+    """
+    kv: Dict[str, str] = {}
+    for line in log_lines:
+        text = line.strip()
+        if '"storage_info"' in text:
+            try:
+                payload = text.replace("INFO:", "", 1).strip()
+                si = json.loads(payload).get("storage_info", {})
+                total_blocks = int(si.get("total_blocks", 0))
+                block_size = int(si.get("block_size", 0))
+                if total_blocks > 0 and block_size > 0:
+                    return (total_blocks * block_size) // SECTOR_SIZE
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if "=" in text:
+            key, val = text.split("=", 1)
+            kv[key.strip()] = val.strip()
+
+    if "num_partition_sectors" in kv:
+        try:
+            sectors = int(kv["num_partition_sectors"])
+            sector_size = int(kv.get("SECTOR_SIZE_IN_BYTES", SECTOR_SIZE))
+            if sectors > 0 and sector_size > 0:
+                return (sectors * sector_size) // SECTOR_SIZE
+        except ValueError:
+            return None
+    return None
+
+
+def read_device_emmc_sectors(loader: Optional[Path] = None, timeout: int = 30) -> Optional[int]:
+    """
+    Query the stick's physical eMMC capacity via Firehose getstorageinfo XML.
+    Returns the total number of 512-byte sectors, or None if unavailable.
+    Expects the stick to already be in Firehose mode (e.g. after reading the GPT).
+    """
+    edl_cmd = find_edl_runner()
+    if not edl_cmd:
+        return None
+    python_exe = edl_cmd[0]
+    edl_dir = Path(__file__).resolve().parent.parent / "edl"
+    if not edl_dir.exists():
+        return None
+
+    loader_arg = str(loader) if loader and loader.exists() else ""
+    probe_code = (
+        "import json, logging, sys\n"
+        "from collections import defaultdict\n"
+        "from edlclient.Config.usb_ids import default_ids\n"
+        "from edlclient.Library.Connection.usblib import usb_class\n"
+        "from edlclient.Library.firehose_client import firehose_client\n"
+        "loader = sys.argv[1]\n"
+        "cdc = usb_class(portconfig=default_ids, loglevel=logging.CRITICAL)\n"
+        "if not cdc.connect():\n"
+        "    sys.exit(2)\n"
+        "try:\n"
+        "    args = defaultdict(lambda: False)\n"
+        "    args['--loader'] = loader\n"
+        "    args['--memory'] = 'eMMC'\n"
+        "    args['--sectorsize'] = '512'\n"
+        "    args['--maxpayload'] = '0x100000'\n"
+        "    args['--vid'] = None\n"
+        "    args['--pid'] = None\n"
+        "    args['--lun'] = None\n"
+        "    args['--devicemodel'] = None\n"
+        "    sahara = type('S', (), {'bit64': True, 'serial': 0, 'programmer': loader, 'hwid': 0, 'pkhash': ''})()\n"
+        "    fc = firehose_client(args, cdc, sahara, logging.CRITICAL, lambda *a, **k: None)\n"
+        "    fc.connect(None)\n"
+        "    val = fc.firehose.xmlsend('<?xml version=\"1.0\" ?><data><getstorageinfo physical_partition_number=\"0\"/></data>')\n"
+        "    logs = list(val.log) if val.log else []\n"
+        "    print(json.dumps(logs))\n"
+        "finally:\n"
+        "    try:\n"
+        "        cdc.close()\n"
+        "    except Exception:\n"
+        "        pass\n"
+    )
+
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONPATH"] = str(edl_dir) + os.pathsep + env.get("PYTHONPATH", "")
+
+    try:
+        result = subprocess.run(
+            [python_exe, "-X", "utf8", "-c", probe_code, loader_arg],
+            env=env,
+            cwd=str(edl_dir),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except Exception:
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    for line in reversed(result.stdout.splitlines()):
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            try:
+                logs = json.loads(line)
+                if isinstance(logs, list):
+                    return parse_storage_info_sectors([str(x) for x in logs])
+            except ValueError:
+                continue
+    return None
+
+
 def read_device_total_sectors(loader: Optional[Path] = None) -> Optional[int]:
     """
-    Read the stick's primary GPT over EDL and return the eMMC size in sectors,
-    taken from the header's backup LBA. Returns None if it cannot be determined.
+    Return the stick's eMMC size in 512-byte sectors.
+    First reads the primary GPT (which also uploads the Firehose loader if needed),
+    then prefers the hardware size from Firehose getstorageinfo over the GPT backup
+    LBA so a previously flashed smaller image cannot hide the real capacity.
     """
+    gpt_sectors: Optional[int] = None
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "device_gpt.bin"
-        if not run_edl_command(["rs", "0", "34", str(out)], loader=loader) or not out.exists():
-            return None
-        data = out.read_bytes()
-    if len(data) < 2 * SECTOR_SIZE or data[SECTOR_SIZE : SECTOR_SIZE + 8] != b"EFI PART":
-        return None
-    backup_lba = struct.unpack_from("<Q", data, SECTOR_SIZE + 32)[0]
-    return backup_lba + 1
+        if run_edl_command(["rs", "0", "34", str(out)], loader=loader) and out.exists():
+            data = out.read_bytes()
+            if len(data) >= 2 * SECTOR_SIZE and data[SECTOR_SIZE : SECTOR_SIZE + 8] == b"EFI PART":
+                backup_lba = struct.unpack_from("<Q", data, SECTOR_SIZE + 32)[0]
+                gpt_sectors = backup_lba + 1
+
+    hw_sectors = read_device_emmc_sectors(loader=loader)
+    if hw_sectors is not None:
+        return hw_sectors
+    return gpt_sectors
 
 
 def check_image_fits(image_path: Path, device_sectors: int) -> Tuple[bool, str]:
