@@ -2,6 +2,7 @@
 
 import io
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -405,6 +406,43 @@ class TestEdl(unittest.TestCase):
         )
         self.assertIn("Type: symlink", stat_link.stdout)
         self.assertIn("/etc/systemd/system/ssh-check-hostkeys.service", stat_link.stdout)
+
+        # A second run finds the directories and the unit already there, as on a dump of a flashed stick
+        ok, _ = clean_rootfs_sensitive_data(img_path, inject_led_test=False)
+        self.assertTrue(ok)
+        e2fsck_bin = debugfs_bin.parent / "e2fsck"
+        if e2fsck_bin.is_file():
+            fsck = subprocess.run([str(e2fsck_bin), "-fn", target], capture_output=True, text=True)
+            self.assertEqual(fsck.returncode, 0, fsck.stdout)
+
+    @patch("openstick.edl.subprocess.run")
+    @patch("openstick.edl.find_debugfs", return_value=Path("/usr/sbin/debugfs"))
+    def test_clean_rootfs_sensitive_data_makes_only_missing_directories(self, mock_find_debugfs, mock_run):
+        # debugfs damages the filesystem when it is told to make a directory that exists
+        rootfs_offset = parse_gpt_from_raw_image(self.synthetic_image)["rootfs"]["byte_offset"]
+        with open(self.synthetic_image, "r+b") as f:
+            f.seek(rootfs_offset + 1080)
+            f.write(b"\x53\xef")
+
+        existing = {"stat /etc", "stat /etc/systemd", "stat /etc/systemd/system"}
+        sent = []
+
+        def side_effect(cmd, **kwargs):
+            sent.extend(kwargs.get("input", "").splitlines())
+            found = "-R" in cmd and cmd[cmd.index("-R") + 1] in existing
+            stdout = "Inode: 25   Type: directory    Mode:  0755\n" if found else ""
+            return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+        mock_run.side_effect = side_effect
+        ok, _ = clean_rootfs_sensitive_data(self.synthetic_image, inject_led_test=False)
+        self.assertTrue(ok)
+        self.assertEqual(
+            [c for c in sent if c.startswith("mkdir ")],
+            [
+                "mkdir /etc/systemd/system/ssh.service.wants",
+                "mkdir /etc/systemd/system/sshd.service.wants",
+            ],
+        )
 
     def test_compress_raw_image_to_zip_dry_run(self):
         out_zip = self.test_dir / "test_out.zip"

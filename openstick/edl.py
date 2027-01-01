@@ -1018,12 +1018,25 @@ def clean_rootfs_sensitive_data(
                 unit_dest = "/etc/systemd/system/ssh-check-hostkeys.service"
                 ssh_want = "/etc/systemd/system/ssh.service.wants/ssh-check-hostkeys.service"
                 sshd_want = "/etc/systemd/system/sshd.service.wants/ssh-check-hostkeys.service"
+                # Only the missing ones: debugfs' mkdir of an existing directory fails, but leaves an
+                # unattached inode behind that shares a block with the next file written.
+                missing_dirs = [
+                    d for d in (
+                        "/etc",
+                        "/etc/systemd",
+                        "/etc/systemd/system",
+                        "/etc/systemd/system/ssh.service.wants",
+                        "/etc/systemd/system/sshd.service.wants",
+                    )
+                    if "Type: directory" not in (subprocess.run(
+                        [str(debugfs_bin), "-R", f"stat {d}", debugfs_target],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    ).stdout or "")
+                ]
                 hostkey_cmds = [
-                    "mkdir /etc",
-                    "mkdir /etc/systemd",
-                    "mkdir /etc/systemd/system",
-                    "mkdir /etc/systemd/system/ssh.service.wants",
-                    "mkdir /etc/systemd/system/sshd.service.wants",
+                    *(f"mkdir {d}" for d in missing_dirs),
                     f"rm {unit_dest}",
                     f"write {unit_file} {unit_dest}",
                     f"set_inode_field {unit_dest} mode 0100644",
