@@ -35,6 +35,7 @@ def get_adb_devices() -> List[AdbDevice]:
             ["adb", "devices", "-l"],
             capture_output=True,
             text=True,
+            errors="replace",
             check=True,
         )
     except (subprocess.SubprocessError, FileNotFoundError):

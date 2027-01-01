@@ -59,6 +59,7 @@ def is_fastboot_usb_connected() -> bool:
                 ["system_profiler", "SPUSBDataType"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
             )
             out = res.stdout.lower()
@@ -70,7 +71,7 @@ def is_fastboot_usb_connected() -> bool:
     # 4. Linux lsusb
     if shutil.which("lsusb"):
         try:
-            res = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
+            res = subprocess.run(["lsusb"], capture_output=True, text=True, errors="replace", timeout=5)
             if "05c6:9091" in res.stdout.lower():
                 return True
         except Exception:
@@ -89,6 +90,7 @@ def get_fastboot_devices() -> List[FastbootDevice]:
             ["fastboot", "devices"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
